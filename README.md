@@ -37,11 +37,11 @@ Every ~4 days the panel says `login expired — open rocket.place once`. Open it
 
 **Desktop — double-click the launcher** (macOS `start.command`, Windows `start.bat`, Linux `start.sh`):
 
-1. It installs dependencies on first run and opens a local page.
-2. **Fetch levels** → **Copy block**.
-3. In TradingView: indicator gear → **Inputs** → *Data override* → paste → tick *Use data override* → OK.
+1. It installs dependencies on first run, pulls the levels, and copies the block.
+2. It opens TradingView.
+3. Paste: indicator gear → **Inputs** → *Data override* → paste → tick *Use data override* → OK.
 
-The same page has a **Log in to Rocket Scooter** button, so the first run never needs a terminal.
+First run asks you to log in once — the launcher opens the browser for it and carries on afterwards. No terminal, no server.
 
 **Desktop — command line**, if you prefer:
 
@@ -68,7 +68,7 @@ rocket.place  ──►  block  ──►  TradingView
 ```
 
 - `scripts/ri.mjs` — desktop puller. Contract calendar, HP/MHP scaling, patches the Pine file, clipboard.
-- `scripts/desktop.mjs` + `start.*` — one-click local page for Mac, Windows and Linux.
+- `start.command` / `start.bat` / `start.sh` — double-click launchers for Mac, Windows and Linux.
 - `userscript/varis-one-tap.user.js` — one script, two origins. On rocket.place it stores the login token; on TradingView it fetches, writes every pane, saves.
 - `pine/varis_bands.pine` — the indicator: session VWAP, RI ladder in RI units, DD, Dyn HP/MHP, 09:30 HP/MHP, HG.
 - `docs/API.md` — endpoint notes, including the `/hpa` expiry trap that silently returns `Not Supported`.
