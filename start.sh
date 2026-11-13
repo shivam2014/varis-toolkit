@@ -9,7 +9,7 @@ if ! command -v node >/dev/null 2>&1; then
   read -r -p "Press enter to close"; exit 1
 fi
 
-[ -d node_modules ] || npm install
+[ -d node_modules ] || npm ci
 
 node scripts/ri.mjs
 code=$?

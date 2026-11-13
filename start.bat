@@ -9,7 +9,7 @@ if errorlevel 1 (
   exit /b 1
 )
 
-if not exist node_modules call npm install
+if not exist node_modules call npm ci
 
 node scripts\ri.mjs
 if errorlevel 2 (
