@@ -4,6 +4,8 @@
   <img src="./assets/readme/hero.svg" width="100%" alt="VARIS Toolkit: Rocket Scooter risk levels flow into the TradingView indicator in one tap, across every pane.">
 </p>
 
+> **Personal tooling.** Built for one account on rocket.place, used under that account's own subscription. Not for redistribution, and not affiliated with Rocket Scooter or TradingView.
+
 Pulls Rocket Scooter's futures risk levels and writes them into the **VARIS Bands** TradingView indicator (Pine Script v6). One tap on the phone, every pane updated, layout saved. No clipboard, no Pine editor, no laptop.
 
 ## What it does
