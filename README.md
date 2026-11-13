@@ -106,3 +106,7 @@ No credentials in this repository.
 ## Status
 
 Verified end to end on a live account: pull → block with `Z26` → both panes → `saved`, with HP `28270.5` on NQ. The desktop apply is manual by design; the desktop build has no chart API.
+
+## License
+
+MIT — see [LICENSE](./LICENSE).
