@@ -1,0 +1,12 @@
+# private browser session — never commit
+profile/
+node_modules/
+logs/
+debug.*
+*.bak
+*.bak2
+.DS_Store
+dist/
+ri-data.txt
+ri-history/
+*.local

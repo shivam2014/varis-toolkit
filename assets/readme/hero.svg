@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="360" viewBox="0 0 1200 360" role="img" aria-labelledby="t d">
+  <title id="t">VARIS Toolkit</title>
+  <desc id="d">Rocket Scooter risk levels flow into a TradingView Pine indicator in one tap, across every pane.</desc>
+
+  <rect width="1200" height="360" rx="24" fill="#0B0E12"/>
+  <rect x="0.5" y="0.5" width="1199" height="359" rx="23.5" fill="none" stroke="#1C2331"/>
+
+  <g id="title-block" transform="translate(56 0)">
+    <text x="0" y="86" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="18" letter-spacing="2.4" fill="#8B95A7">ROCKET SCOOTER → TRADINGVIEW</text>
+
+    <text x="0" y="156" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="64" font-weight="700" fill="#F2F4F7">VARIS Toolkit</text>
+
+    <text x="0" y="212" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="26" fill="#C3CBD8">The risk levels land in every pane,</text>
+    <text x="0" y="246" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="26" fill="#C3CBD8">not in a clipboard.</text>
+
+    <g id="tap-pill" transform="translate(0 286)">
+      <rect width="150" height="42" rx="21" fill="#121722" stroke="#232B3A"/>
+      <circle cx="26" cy="21" r="6" fill="#C62828"/>
+      <text x="44" y="28" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="18" fill="#E6EAF1">one tap</text>
+    </g>
+  </g>
+
+  <g id="pipeline" transform="translate(700 0)">
+    <text x="0" y="64" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="16" letter-spacing="2" fill="#6F7A8C">TODAY'S RUN</text>
+
+    <line x1="12" y1="118" x2="12" y2="292" stroke="#232B3A" stroke-width="2"/>
+
+    <g id="node-source">
+      <rect x="36" y="80" width="408" height="70" rx="12" fill="#121722" stroke="#232B3A"/>
+      <circle cx="12" cy="115" r="5" fill="#3B4557"/>
+      <text x="60" y="110" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="24" font-weight="600" fill="#F2F4F7">rocket.place</text>
+      <text x="60" y="136" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="18" fill="#8B95A7">ddbands · dyn-hp · hpa</text>
+    </g>
+
+    <g id="node-block">
+      <rect x="36" y="170" width="408" height="70" rx="12" fill="#121722" stroke="#232B3A"/>
+      <circle cx="12" cy="205" r="5" fill="#3B4557"/>
+      <text x="60" y="200" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="24" font-weight="600" fill="#F2F4F7">12-field block</text>
+      <text x="60" y="226" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="18" fill="#8B95A7">NQ=288.75/…/Z26:28401.5</text>
+    </g>
+
+    <g id="node-chart">
+      <rect x="36" y="260" width="408" height="70" rx="12" fill="#121722" stroke="#2E3A4E"/>
+      <circle cx="12" cy="295" r="6" fill="#C62828"/>
+      <text x="60" y="290" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="24" font-weight="600" fill="#F2F4F7">TradingView</text>
+      <text x="60" y="316" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="18" fill="#8B95A7">p1: 2121 · p2: 2121 · saved</text>
+    </g>
+  </g>
+</svg>

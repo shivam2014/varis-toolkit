@@ -1,0 +1,16 @@
+{
+  "name": "varis-toolkit",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Pull Rocket Scooter risk levels and write them into the VARIS TradingView indicator",
+  "scripts": {
+    "login": "node scripts/ri.mjs --login",
+    "fetch": "node scripts/ri.mjs",
+    "contracts": "node scripts/ri.mjs --contracts",
+    "desktop": "node scripts/desktop.mjs"
+  },
+  "dependencies": {
+    "playwright": "1.60.0"
+  }
+}
