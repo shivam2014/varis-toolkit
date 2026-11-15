@@ -31,11 +31,11 @@ import { format } from 'node:util';
 import { fileURLToPath } from 'node:url';
 
 const HOME    = os.homedir();
-const ROOT    = path.dirname(fileURLToPath(import.meta.url));
+const ROOT    = path.join(HOME, 'varis-ri');
 const PROFILE = path.join(ROOT, 'profile');
 const HIST    = path.join(ROOT, 'ri-history');
 const OUT_TXT = path.join(ROOT, 'ri-data.txt');
-const PINE    = process.env.VARIS_PINE || path.join(HOME, 'Downloads', 'varis-bands', 'varis_bands.pine');
+const PINE    = path.join(HOME, 'Downloads', 'varis-bands', 'varis_bands.pine');
 
 const APP = 'https://rocket.place/pro-plus/scanner';
 const API = 'https://rocketscooter.com/platform/api/v1';
@@ -100,6 +100,8 @@ function expectedSessionDate(now = new Date()) {
   const { ymd, mins } = etParts(now);
   const d = new Date(`${ymd}T00:00:00Z`);
   if (mins < CUTOFF_MINS) d.setUTCDate(d.getUTCDate() - 1);
+  // No session on a weekend: /hpa and ddbands are keyed to the last weekday.
+  while (d.getUTCDay() === 0 || d.getUTCDay() === 6) d.setUTCDate(d.getUTCDate() - 1);
   return d.toISOString().slice(0, 10);
 }
 

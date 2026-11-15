@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         VARIS one-tap
 // @namespace    varis-bands
-// @version      5.6
+// @version      5.7
 // @description  Pulls the Rocket Scooter block and writes it into the VARIS indicator on TradingView
 // @match        https://rocket.place/pro-plus/*
 // @match        https://www.tradingview.com/*
@@ -116,6 +116,8 @@
     const { ymd, mins } = etParts(now);
     const d = new Date(`${ymd}T00:00:00Z`);
     if (mins < CUTOFF_MINS) d.setUTCDate(d.getUTCDate() - 1);
+    // No session on a weekend: ddbands and /hpa are keyed to the last weekday.
+    while (d.getUTCDay() === 0 || d.getUTCDay() === 6) d.setUTCDate(d.getUTCDate() - 1);
     return d.toISOString().slice(0, 10);
   }
 
@@ -603,7 +605,7 @@
     const head = document.createElement('div');
     head.style.cssText = 'display:flex;align-items:center;gap:8px;margin-bottom:6px;cursor:move;touch-action:none';
     const title = document.createElement('div');
-    title.textContent = 'VARIS one-tap v5.6';
+    title.textContent = 'VARIS one-tap v5.7';
     title.style.cssText = 'font-weight:600;flex:1';
     const closeBtn = document.createElement('button');
     closeBtn.textContent = '×';
