@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         VARIS one-tap
 // @namespace    varis-bands
-// @version      5.7
+// @version      5.9
 // @description  Pulls the Rocket Scooter block and writes it into the VARIS indicator on TradingView
 // @match        https://rocket.place/pro-plus/*
 // @match        https://www.tradingview.com/*
@@ -605,7 +605,7 @@
     const head = document.createElement('div');
     head.style.cssText = 'display:flex;align-items:center;gap:8px;margin-bottom:6px;cursor:move;touch-action:none';
     const title = document.createElement('div');
-    title.textContent = 'VARIS one-tap v5.7';
+    title.textContent = 'VARIS one-tap v5.9';
     title.style.cssText = 'font-weight:600;flex:1';
     const closeBtn = document.createElement('button');
     closeBtn.textContent = '×';
@@ -629,13 +629,41 @@
       return b;
     }
 
+    const TEMPLATE = 'tmp';
+
+    // Templates are the reliable sync path: a layout can arrive without its
+    // indicator settings, a template does not. Load before writing, save after.
+    async function loadTemplate() {
+      const A = tvApi();
+      try {
+        await A.chart(0).applyStudyTemplate(TEMPLATE);
+        await new Promise((r) => setTimeout(r, 2000));
+        return TEMPLATE + ' loaded';
+      } catch (e) {
+        return TEMPLATE + ' not loaded';
+      }
+    }
+
+    async function saveTemplate() {
+      const A = tvApi();
+      try {
+        await A.chart(0).createStudyTemplate(TEMPLATE);
+        return TEMPLATE + ' saved';
+      } catch (e) {
+        return TEMPLATE + ' save failed';
+      }
+    }
+
     async function runApply() {
       status.textContent = 'fetching…';
       const fresh = await freshBlock();
       if (fresh.error) { status.textContent = fresh.error; return fresh.error; }
       status.textContent = fresh.roots + ' symbols · ' + fresh.date + ' · writing…';
       const res = await applyToPanes(fresh.block);
-      status.textContent = res.error ? res.error : fresh.roots + ' symbols · ' + fresh.date + '\n' + res.text;
+      const tpl = res.error ? '' : await saveTemplate();
+      status.textContent = res.error
+        ? res.error
+        : fresh.roots + ' symbols · ' + fresh.date + '\n' + res.text + '\n' + tpl;
       return res.error || res.text;
     }
 

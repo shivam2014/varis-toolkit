@@ -1,2 +1,3 @@
-2026/11/16-05:00:24.747 3cd613c Creating DB /Users/shivam94/varis-toolkit/scripts/profile-tv/Default/shared_proto_db/metadata since it was missing.
-2026/11/16-05:00:24.752 3cd613c Reusing MANIFEST /Users/shivam94/varis-toolkit/scripts/profile-tv/Default/shared_proto_db/metadata/MANIFEST-000001
+2026/11/16-05:01:26.928 3cd74ca Reusing MANIFEST /Users/shivam94/varis-toolkit/scripts/profile-tv/Default/shared_proto_db/metadata/MANIFEST-000001
+2026/11/16-05:01:26.928 3cd74ca Recovering log #3
+2026/11/16-05:01:26.929 3cd74ca Reusing old log /Users/shivam94/varis-toolkit/scripts/profile-tv/Default/shared_proto_db/metadata/000003.log 

@@ -1,2 +1,3 @@
-2026/11/16-05:00:24.142 3cd612e Creating DB /Users/shivam94/varis-toolkit/scripts/profile-tv/Default/Sync Data/LevelDB since it was missing.
-2026/11/16-05:00:24.157 3cd612e Reusing MANIFEST /Users/shivam94/varis-toolkit/scripts/profile-tv/Default/Sync Data/LevelDB/MANIFEST-000001
+2026/11/16-05:01:26.549 3cd74be Reusing MANIFEST /Users/shivam94/varis-toolkit/scripts/profile-tv/Default/Sync Data/LevelDB/MANIFEST-000001
+2026/11/16-05:01:26.550 3cd74be Recovering log #3
+2026/11/16-05:01:26.550 3cd74be Reusing old log /Users/shivam94/varis-toolkit/scripts/profile-tv/Default/Sync Data/LevelDB/000003.log 
