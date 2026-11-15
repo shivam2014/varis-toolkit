@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         VARIS one-tap
 // @namespace    varis-bands
-// @version      5.5
+// @version      5.6
 // @description  Pulls the Rocket Scooter block and writes it into the VARIS indicator on TradingView
 // @match        https://rocket.place/pro-plus/*
 // @match        https://www.tradingview.com/*
@@ -525,7 +525,7 @@
     async function freshBlock() {
       const st = await gmGet('rsToken');
       const state = tokenState(st);
-      if (state !== 'ok') return { error: state };
+      if (state !== 'ok') return { error: state + '\nuse Open rocket.place, then Apply again' };
       const date = expectedSessionDate(new Date());
       let records;
       try { records = await getDdBands(date, st.token); }
@@ -603,7 +603,7 @@
     const head = document.createElement('div');
     head.style.cssText = 'display:flex;align-items:center;gap:8px;margin-bottom:6px;cursor:move;touch-action:none';
     const title = document.createElement('div');
-    title.textContent = 'VARIS one-tap v5.5';
+    title.textContent = 'VARIS one-tap v5.6';
     title.style.cssText = 'font-weight:600;flex:1';
     const closeBtn = document.createElement('button');
     closeBtn.textContent = '×';
@@ -659,7 +659,11 @@
       status.textContent = lines.join('\n');
     }
 
-    wrap.append(head, sub, mkBtn('Apply', runApply), mkBtn('Diag', diag), status);
+    const loginBtn = mkBtn('Open rocket.place', () => {
+      window.open('https://rocket.place/pro-plus/scanner', '_blank');
+      status.textContent = 'log in there, then come back and Apply';
+    });
+    wrap.append(head, sub, mkBtn('Apply', runApply), loginBtn, mkBtn('Diag', diag), status);
 
     // Draggable bubble: position is remembered per device, so it can be moved
     // off whatever sits underneath it. A press that does not move is a tap.
