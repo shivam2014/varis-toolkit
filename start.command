@@ -22,9 +22,9 @@ fi
 
 if [ "$code" -eq 0 ]; then
   echo
-  echo "Block copied to the clipboard."
-  echo "TradingView: indicator gear -> Inputs -> Data override -> paste -> tick 'Use data override' -> OK."
-  open "https://www.tradingview.com/chart/" >/dev/null 2>&1 || true
+  echo "Block copied. Applying it to the chart…"
+  node scripts/apply.mjs
+  [ $? -eq 0 ] && open "https://www.tradingview.com/chart/" >/dev/null 2>&1 || true
 else
   echo
   echo "Pull failed (exit $code). Re-run with --debug for detail."

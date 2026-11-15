@@ -24,9 +24,8 @@ if errorlevel 1 (
   echo Pull failed. Re-run with --debug for detail.
 ) else (
   echo.
-  echo Block copied to the clipboard.
-  echo TradingView: indicator gear -^> Inputs -^> Data override -^> paste -^> tick "Use data override" -^> OK.
-  start "" "https://www.tradingview.com/chart/"
+  echo Applying the block to the chart...
+  node scripts\apply.mjs
 )
 
 pause
