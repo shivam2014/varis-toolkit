@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         VARIS one-tap
 // @namespace    varis-bands
-// @version      6.2
+// @version      6.3
 // @description  Pulls the Rocket Scooter block and writes it into the VARIS indicator on TradingView
 // @match        https://rocket.place/pro-plus/*
 // @match        https://www.tradingview.com/*
@@ -606,7 +606,7 @@
     const head = document.createElement('div');
     head.style.cssText = 'display:flex;align-items:center;gap:8px;margin-bottom:6px;cursor:move;touch-action:none';
     const title = document.createElement('div');
-    title.textContent = 'VARIS one-tap v6.2';
+    title.textContent = 'VARIS one-tap v6.3';
     title.style.cssText = 'font-weight:600;flex:1';
     const closeBtn = document.createElement('button');
     closeBtn.textContent = '×';
@@ -654,12 +654,12 @@
       const A = tvApi();
       const prev = await gmGet(TPL_KEY);
       if (typeof prev === 'number' && studyCount < prev) {
-        return TEMPLATE + ' kept (' + studyCount + ' < ' + prev + ' studies)';
+        return TEMPLATE + ' kept (p' + ((paneIdx || 0) + 1) + ': ' + studyCount + ' < ' + prev + ' studies)';
       }
       try {
         await A.chart(paneIdx || 0).createStudyTemplate(TEMPLATE);
         await gmSet(TPL_KEY, studyCount);
-        return TEMPLATE + ' saved';
+        return TEMPLATE + ' saved (p' + ((paneIdx || 0) + 1) + ')';
       } catch (e) {
         return TEMPLATE + ' save failed';
       }
