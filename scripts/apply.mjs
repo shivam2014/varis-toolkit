@@ -81,6 +81,7 @@ const result = await page.evaluate(async (b) => {
   const panes = typeof A.chartsCount === 'function' ? A.chartsCount() : 1;
   const parts = [];
   let hits = 0;
+  let varisPane = 0;
   for (let i = 0; i < panes; i++) {
     const chart = A.chart(i);
     const studies = await chart.getAllStudies();
@@ -97,7 +98,7 @@ const result = await page.evaluate(async (b) => {
     await sa.setInputValues(vals);
     const back = (await sa.getInputValues()).find((v) => v.id === field);
     const len = back && typeof back.value === 'string' ? back.value.length : 0;
-    if (len) hits++;
+    if (len) { hits++; if (!varisPane) varisPane = i; }
     parts.push('p' + (i + 1) + ': ' + len);
   }
   if (!hits) return { error: 'no VARIS in this layout' };
@@ -110,7 +111,7 @@ const result = await page.evaluate(async (b) => {
 
   // Templates survive where a layout sync does not: refresh 'tmp' after each write.
   try {
-    await A.chart(0).createStudyTemplate('tmp');
+    await A.chart(varisPane || 0).createStudyTemplate('tmp');
     saved += ' · tmp saved';
   } catch (e) { saved += ' · tmp save failed'; }
   return { text: parts.join(' · ') + ' · ' + saved };

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         VARIS one-tap
 // @namespace    varis-bands
-// @version      5.9
+// @version      6.2
 // @description  Pulls the Rocket Scooter block and writes it into the VARIS indicator on TradingView
 // @match        https://rocket.place/pro-plus/*
 // @match        https://www.tradingview.com/*
@@ -564,6 +564,7 @@
       const panes = typeof A.chartsCount === 'function' ? A.chartsCount() : 1;
       const parts = [];
       let hits = 0;
+      let varisPane = 0;
       for (let i = 0; i < panes; i++) {
         let chart;
         try { chart = A.chart(i); } catch (e) { continue; }
@@ -582,7 +583,7 @@
         await sa.setInputValues(vals);
         const back = (await sa.getInputValues()).find((v) => v.id === field);
         const len = back && typeof back.value === 'string' ? back.value.length : 0;
-        if (len) hits++;
+        if (len) { hits++; if (!varisPane) varisPane = i; }
         parts.push('p' + (i + 1) + ': ' + len);
       }
       if (!hits) return { error: 'no VARIS in this layout\n' + parts.join(' · ') };
@@ -593,7 +594,7 @@
         await new Promise((r) => setTimeout(r, 1500));
         saved = (typeof A.shouldBeSaved === 'function' && A.shouldBeSaved()) ? 'save needs a name' : 'saved';
       } catch (e) { saved = 'save failed: ' + (e && e.message ? e.message : e); }
-      return { text: parts.join(' · ') + ' · ' + saved };
+      return { text: parts.join(' · ') + ' · ' + saved, pane: varisPane };
     }
 
     // ── panel ───────────────────────────────────────────────────────────────
@@ -605,7 +606,7 @@
     const head = document.createElement('div');
     head.style.cssText = 'display:flex;align-items:center;gap:8px;margin-bottom:6px;cursor:move;touch-action:none';
     const title = document.createElement('div');
-    title.textContent = 'VARIS one-tap v5.9';
+    title.textContent = 'VARIS one-tap v6.2';
     title.style.cssText = 'font-weight:600;flex:1';
     const closeBtn = document.createElement('button');
     closeBtn.textContent = '×';
@@ -644,10 +645,20 @@
       }
     }
 
-    async function saveTemplate() {
+    // A template is only worth saving from a chart that still holds the full
+    // study set. Loading "clean" and adding VARIS by hand would otherwise
+    // overwrite 'tmp' with a two-study chart.
+    const TPL_KEY = 'tplStudies';
+
+    async function saveTemplate(studyCount, paneIdx) {
       const A = tvApi();
+      const prev = await gmGet(TPL_KEY);
+      if (typeof prev === 'number' && studyCount < prev) {
+        return TEMPLATE + ' kept (' + studyCount + ' < ' + prev + ' studies)';
+      }
       try {
-        await A.chart(0).createStudyTemplate(TEMPLATE);
+        await A.chart(paneIdx || 0).createStudyTemplate(TEMPLATE);
+        await gmSet(TPL_KEY, studyCount);
         return TEMPLATE + ' saved';
       } catch (e) {
         return TEMPLATE + ' save failed';
@@ -660,7 +671,16 @@
       if (fresh.error) { status.textContent = fresh.error; return fresh.error; }
       status.textContent = fresh.roots + ' symbols · ' + fresh.date + ' · writing…';
       const res = await applyToPanes(fresh.block);
-      const tpl = res.error ? '' : await saveTemplate();
+      let studyCount = 0;
+      const paneIdx = res.pane || 0;
+      if (!res.error) {
+        // getAllStudies() is an array on this build, a promise on others
+        try {
+          const all = await tvApi().chart(paneIdx).getAllStudies();
+          studyCount = Array.isArray(all) ? all.length : 0;
+        } catch (e) { studyCount = 0; }
+      }
+      const tpl = res.error ? '' : await saveTemplate(studyCount, paneIdx);
       status.textContent = res.error
         ? res.error
         : fresh.roots + ' symbols · ' + fresh.date + '\n' + res.text + '\n' + tpl;
