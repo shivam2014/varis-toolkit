@@ -306,9 +306,9 @@ const hpaWalls = {
 };
 
 const hpa = {
-  SPY: { Price: 640, man_HP_walls: hpaWalls.SPY },
-  QQQ: { Price: 512, man_HP_walls: hpaWalls.QQQ },
-  IWM: { Price: 240, man_HP_walls: hpaWalls.IWM },
+  SPY: { Price: 640, man_HP: 640, man_MHP: 645, man_HP_walls: hpaWalls.SPY },
+  QQQ: { Price: 512, man_HP: 512, man_MHP: 520, man_HP_walls: hpaWalls.QQQ },
+  IWM: { Price: 240, man_HP: 240, man_MHP: 245, man_HP_walls: hpaWalls.IWM },
 };
 
 const now = Date.parse('2026-11-19T16:47:05Z');
@@ -333,9 +333,9 @@ function snapshot(overrides = {}) {
 test('buildSnapshot maps the three resilience rows exactly', () => {
   const s = snapshot();
   assert.deepEqual(plain(s.resRows), [
-    { label: 'SP', hg: -37.47, mhp: -55.31, hp: -62.46, dd: 0.57 },
-    { label: 'NQ', hg: -20.06, mhp: -63.35, hp: -60.32, dd: null },
-    { label: 'RU', hg: -37.27, mhp: null, hp: null, dd: null },
+    { label: 'SP500', etf: 'SPY', hg: -37.47, mhp: -55.31, hp: -62.46, dd: 0.57, hpPrice: 640, mhpPrice: 645 },
+    { label: 'NQ100', etf: 'QQQ', hg: -20.06, mhp: -63.35, hp: -60.32, dd: null, hpPrice: 512, mhpPrice: 520 },
+    { label: 'RU2K', etf: 'IWM', hg: -37.27, mhp: null, hp: null, dd: null, hpPrice: 240, mhpPrice: 245 },
   ]);
 });
 
@@ -403,7 +403,9 @@ test('formatSnapshot renders the panel without leaking a token', () => {
   assert.match(text, /RS LIVE/);
   assert.match(text, /11:47:05 ET/);
   assert.match(text, /RESILIENCE/);
-  assert.match(text, /SP\s+-37\.47\s+-55\.31\s+-62\.46\s+0\.57/);
+  assert.match(text, /SP500: DD: 0\.57\s+Res: -37\.47 \| -55\.31\s+HP: 640\.00\s+MHP: 645\.00/);
+  assert.match(text, /NQ100: Res: -20\.06 \| -63\.35\s+HP: 512\.00\s+MHP: 520\.00/);
+  assert.match(text, /RU2K:\s+Res: -37\.27/);
   assert.match(text, /ARB/);
   assert.match(text, /ES\s+6812\.25/);
   assert.match(text, /POCKETS/);

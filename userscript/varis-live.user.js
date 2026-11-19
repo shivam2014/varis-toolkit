@@ -235,10 +235,23 @@
     const hpa = src.hpa || {};
     const now = Number.isFinite(Number(src.now)) ? Number(src.now) : Date.now();
 
+    const level = (etf, key) => numOrNull((hpa[etf] || {})[key]);
     const resRows = [
-      { label: 'SP', hg: numOrNull(r.srhg), mhp: numOrNull(r.srmhp), hp: numOrNull(r.shp), dd: numOrNull(r.sdd) },
-      { label: 'NQ', hg: numOrNull(r.nrhg), mhp: numOrNull(r.nrmhp), hp: numOrNull(r.nhp), dd: null },
-      { label: 'RU', hg: numOrNull(r.ruhg), mhp: null, hp: null, dd: null },
+      {
+        label: 'SP500', etf: 'SPY',
+        hg: numOrNull(r.srhg), mhp: numOrNull(r.srmhp), hp: numOrNull(r.shp), dd: numOrNull(r.sdd),
+        hpPrice: level('SPY', 'man_HP'), mhpPrice: level('SPY', 'man_MHP'),
+      },
+      {
+        label: 'NQ100', etf: 'QQQ',
+        hg: numOrNull(r.nrhg), mhp: numOrNull(r.nrmhp), hp: numOrNull(r.nhp), dd: null,
+        hpPrice: level('QQQ', 'man_HP'), mhpPrice: level('QQQ', 'man_MHP'),
+      },
+      {
+        label: 'RU2K', etf: 'IWM',
+        hg: numOrNull(r.ruhg), mhp: null, hp: null, dd: null,
+        hpPrice: level('IWM', 'man_HP'), mhpPrice: level('IWM', 'man_MHP'),
+      },
     ];
 
     const arbRows = INDEX_ROWS.map((row) => {
@@ -318,11 +331,17 @@
     else if (src.ws === 'auth') lines.push('token rejected — open rocket.place to refresh');
 
     lines.push('RESILIENCE  (RS %)');
-    lines.push('      ' + padLeft('HG', 8) + padLeft('MHP', 8) + padLeft('HP', 8) + padLeft('DD', 8));
     for (const row of src.resRows || []) {
-      lines.push(padRight(row.label, 6)
-        + padLeft(fmt(row.hg, 2), 8) + padLeft(fmt(row.mhp, 2), 8)
-        + padLeft(fmt(row.hp, 2), 8) + padLeft(fmt(row.dd, 2), 8));
+      const parts = [];
+      if (row.dd != null) parts.push('DD: ' + fmt(row.dd, 2));
+      if (row.label === 'RU2K') {
+        parts.push('Res: ' + fmt(row.hg, 2));
+      } else {
+        parts.push('Res: ' + fmt(row.hg, 2) + ' | ' + fmt(row.mhp, 2));
+        parts.push('HP: ' + fmt(row.hpPrice, 2));
+        parts.push('MHP: ' + fmt(row.mhpPrice, 2));
+      }
+      lines.push(row.label + ': ' + parts.join('  '));
     }
 
     lines.push('ARB  (index points)');
