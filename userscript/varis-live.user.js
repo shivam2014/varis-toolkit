@@ -339,9 +339,11 @@
       .filter((e) => Array.isArray(e.lines) && e.lines.length);
     if (!list.length) return null;
 
+    const future = list.filter((e) => e.currentExp >= day);
+    const source = future.length ? future : list;
     const month = day.slice(0, 7);
-    const inMonth = list.filter((e) => e.currentExp.slice(0, 7) === month);
-    const pool = inMonth.length ? inMonth : list;
+    const inMonth = source.filter((e) => e.currentExp.slice(0, 7) === month);
+    const pool = inMonth.length ? inMonth : source;
     const monthly = pool.filter((e) => e.mode === 'Monthly');
     const side = monthly.length ? monthly : pool;
     if (inMonth.length) {

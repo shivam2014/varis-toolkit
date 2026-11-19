@@ -579,6 +579,13 @@ test('pickMonthlyMapEntry prefers the Monthly expiry in the visible month', () =
   assert.equal(dec.currentExp, '2026-12-18');
 });
 
+test('pickMonthlyMapEntry does not prefer an expiry that already passed', () => {
+  const entries = core.parseMonthlyMap(monthlyResponse);
+  const afterMonthly = core.pickMonthlyMapEntry(entries, '2026-11-25');
+  assert.equal(afterMonthly.currentExp, '2026-11-27');
+  assert.equal(afterMonthly.mode, 'Weekly');
+});
+
 test('pickMonthlyMapEntry falls back to the nearest available expiry', () => {
   const entries = core.parseMonthlyMap(monthlyResponse);
   const onlyWeekly = core.pickMonthlyMapEntry(entries.slice(0, 1), '2026-11-19');
