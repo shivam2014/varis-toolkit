@@ -592,31 +592,32 @@
     if (!src.token) lines.push('no RS token - open rocket.place once');
     else if (src.ws === 'auth') lines.push('token rejected - open rocket.place to refresh');
 
-    lines.push('RESILIENCE  (RS %)');
+    lines.push('RES  (RS %)');
     for (const row of src.resRows || []) {
       const parts = [];
       if (row.dd != null) parts.push('DD: ' + fmt(row.dd, 2));
-      parts.push('Res: ' + fmt(row.hg, 2) + (row.mhp != null ? ' | ' + fmt(row.mhp, 2) : ''));
+      parts.push('RES: ' + fmt(row.hg, 2) + (row.mhp != null ? ' | ' + fmt(row.mhp, 2) : ''));
       parts.push('HP: ' + fmt(row.hpPrice, 2));
       parts.push('MHP: ' + fmt(row.mhpPrice, 2));
       lines.push(row.label + ': ' + parts.join('  '));
     }
 
-    lines.push('ARB  (index points)');
-    lines.push('      ' + padLeft('PX', 10) + padLeft('SPEED', 10));
+    lines.push('ARB  (Speed, index points)');
+    lines.push('      ' + padLeft('Price', 10) + padLeft('Speed', 10));
     for (const row of src.arbRows || []) {
       lines.push(padRight(row.label, 6) + padLeft(fmt(row.price, 2), 10) + padLeft(fmt(row.speed, 3), 10));
     }
 
-    lines.push('POCKETS  (09:30 walls)');
+    lines.push('POCKETS  (I/L Pocket, 09:30 walls)');
     if (!(src.pocketRows || []).length) {
-      lines.push(src.hpaReady ? '  no pocket in range' : '  waiting for /hpa...');
+      lines.push(src.hpaReady ? '  no Pocket in range' : '  waiting for /hpa...');
     } else {
-      lines.push('      ' + padRight('TYPE', 6) + padLeft('RANGE', 19) + padLeft('UP%', 8) + padLeft('DN%', 8));
+      lines.push('      ' + padRight('POCKET', 8) + padLeft('RANGE', 19) + padLeft('WallTgtU', 10) + padLeft('WallTgtD', 10));
       for (const row of src.pocketRows) {
         const range = `${fmt(row.lo, 2)}-${fmt(row.hi, 2)}`;
-        lines.push(padRight(row.label, 6) + padRight(row.type, 6)
-          + padLeft(range, 19) + padLeft(fmt(row.up, 2), 8) + padLeft(fmt(row.down, 2), 8));
+        const kind = row.type === 'L' ? 'L Pocket' : 'I Pocket';
+        lines.push(padRight(row.label, 6) + padRight(kind, 8)
+          + padLeft(range, 19) + padLeft(fmt(row.up, 2), 10) + padLeft(fmt(row.down, 2), 10));
       }
     }
 

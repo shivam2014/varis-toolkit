@@ -467,7 +467,7 @@ test('buildSnapshot separates loaded walls from a pocket-free book', () => {
   });
   assert.equal(noPocket.hpaReady, true);
   assert.equal(noPocket.pocketRows.length, 0);
-  assert.match(core.formatSnapshot(noPocket), /no pocket in range/);
+  assert.match(core.formatSnapshot(noPocket), /no Pocket in range/);
   assert.equal(snapshot({ hpa: {} }).hpaReady, false);
 });
 
@@ -484,14 +484,14 @@ test('formatSnapshot renders the panel without leaking a token', () => {
   const text = core.formatSnapshot(snapshot());
   assert.match(text, /RS LIVE/);
   assert.match(text, /11:47:05 ET/);
-  assert.match(text, /RESILIENCE/);
-  assert.match(text, /ES: DD: 0\.57\s+Res: -37\.47 \| -55\.31\s+HP: 6812\.25\s+MHP: 6865\.47/);
-  assert.match(text, /NQ: Res: -20\.06 \| -63\.35\s+HP: 24512\.50\s+MHP: 24895\.51/);
-  assert.match(text, /RTY: Res: -37\.27\s+HP: -\s+MHP: -/);
+  assert.match(text, /RES  \(RS %\)/);
+  assert.match(text, /ES: DD: 0\.57\s+RES: -37\.47 \| -55\.31\s+HP: 6812\.25\s+MHP: 6865\.47/);
+  assert.match(text, /NQ: RES: -20\.06 \| -63\.35\s+HP: 24512\.50\s+MHP: 24895\.51/);
+  assert.match(text, /RTY: RES: -37\.27\s+HP: -\s+MHP: -/);
   assert.match(text, /ARB/);
   assert.match(text, /ES\s+6812\.25/);
   assert.match(text, /POCKETS/);
-  assert.match(text, /SPY\s+L\s+635\.00/);
+  assert.match(text, /SPY\s+L Pocket\s+635\.00/);
   assert.match(text, /TV delay 10/);
   assert.doesNotMatch(text, /eyJ/);
 });
@@ -736,7 +736,7 @@ test('barTime reads both mobile and charting-library last-bar shapes', () => {
 test('formatSnapshot shows a short monthly-map status without disturbing the panel', () => {
   const text = core.formatSnapshot(snapshot({ mapStatus: 'map 403' }));
   assert.match(text, /^MAP\s+map 403$/m);
-  assert.match(text, /RESILIENCE/);
+  assert.match(text, /RES  \(RS %\)/);
   assert.match(text, /POCKETS/);
   assert.doesNotMatch(core.formatSnapshot(snapshot()), /^MAP/m);
 });
