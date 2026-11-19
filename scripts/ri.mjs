@@ -327,6 +327,7 @@ function buildEntries(rows, dynBy = {}, hpaBy = {}) {
     const map = (row.months ?? []).map((m) => `${m.code}:${m.px}`).join('|');
     const fields = [ri, ddU, ddL, dynHP, dynMHP, hp, mhp, 0, 0, 0, 0];
     if (map) fields.push(map);
+    if (row.month) fields.push(row.month);
 
     seen.add(root);
     out.push({ root, month: row.month, fields, map });

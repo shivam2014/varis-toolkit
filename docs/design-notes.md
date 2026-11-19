@@ -40,6 +40,8 @@ The payload has no "active month" flag: `closePrice`, `ri` and `maintenance` are
 
 Two mechanisms because neither is sufficient: the calendar cannot know TradingView's roll day, and the chart cannot know a month it is not trading.
 
+The puller's choice travels as **field 13** so the chart obeys it. Nearest-close is only the fallback for older blocks: consecutive months can sit one RI apart (NQ Z26 27,124.5 vs H27 27,425), so ordinary drift flips the nearest match — measured flip point 27,274.8.
+
 ## HP/MHP scaling
 
 ```

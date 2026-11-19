@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         VARIS one-tap
 // @namespace    varis-bands
-// @version      6.3
+// @version      6.4
 // @description  Pulls the Rocket Scooter block and writes it into the VARIS indicator on TradingView
 // @match        https://rocket.place/pro-plus/*
 // @match        https://www.tradingview.com/*
@@ -360,6 +360,7 @@
       const map = (row.months || []).map(function (m) { return m.code + ':' + m.px; }).join('|');
       const fields = [ri, ddU, ddL, dynHP, dynMHP, hp, mhp, 0, 0, 0, 0];
       if (map) fields.push(map);
+      if (row.month) fields.push(row.month);
 
       seen.add(row.root);
       out.push({ root: row.root, fields: fields });
@@ -388,7 +389,9 @@
         const raw = fieldsByRoot[root];
         const numeric = raw.slice(0, 11).map((v) => String(Number(v) || 0));
         const map = raw[11] !== undefined ? String(raw[11]) : '';
+        const chosen = raw[12] !== undefined ? String(raw[12]) : '';
         const f = map ? numeric.concat(map) : numeric;
+        if (chosen) f.push(chosen);
         return numeric.some((x) => x !== '0') ? `${root}=${f.join('/')}` : null;
       })
       .filter(Boolean)
@@ -606,7 +609,7 @@
     const head = document.createElement('div');
     head.style.cssText = 'display:flex;align-items:center;gap:8px;margin-bottom:6px;cursor:move;touch-action:none';
     const title = document.createElement('div');
-    title.textContent = 'VARIS one-tap v6.3';
+    title.textContent = 'VARIS one-tap v6.4';
     title.style.cssText = 'font-weight:600;flex:1';
     const closeBtn = document.createElement('button');
     closeBtn.textContent = '×';
