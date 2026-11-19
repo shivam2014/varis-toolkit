@@ -1259,8 +1259,8 @@
       try {
         const r = await fetch(
           'https://scanner.tradingview.com/symbol?symbol=' + encodeURIComponent(sym)
-          + '&fields=close,update_mode&no_404=true',
-          { credentials: 'include' },
+          + '&fields=close,update_mode&no_404=true&_=' + Date.now(),
+          { credentials: 'include', cache: 'no-store' },
         );
         if (!r.ok) continue;
         let json = null;
@@ -1289,7 +1289,7 @@
     setInterval(() => refreshVaris(A), 15000);
     refreshVaris(A);
 
-    setInterval(refreshQuotes, 5000);
+    setInterval(refreshQuotes, 3000);
     refreshQuotes();
 
     loadToken().then(() => {
