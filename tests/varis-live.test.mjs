@@ -225,6 +225,35 @@ test('classifyMessage distinguishes ping, rows, live, alerts and auth', () => {
 
 // ── chart panes ─────────────────────────────────────────────────────────────
 
+test('parseVarisBlock reads the exact futures-scaled hp/mhp fields', () => {
+  const block = 'NQ=291.75/30048/29464.5/28270.5/28270.5/28370.5/28375.25/0/0/0/0, '
+    + 'ES=41.25/7450/7370/7350.5/7350.5/7360.5/7358.5/0/0/0/0, '
+    + 'RTY=0/0/0/0/0/0/0/0/0/0/0';
+  const parsed = core.parseVarisBlock(block);
+  assert.deepEqual(plain(parsed.NQ), { hp: 28370.5, mhp: 28375.25 });
+  assert.deepEqual(plain(parsed.ES), { hp: 7360.5, mhp: 7358.5 });
+  assert.equal(parsed.RTY, undefined);
+  assert.equal(Object.keys(core.parseVarisBlock('')).length, 0);
+  assert.equal(Object.keys(core.parseVarisBlock(null)).length, 0);
+});
+
+test('buildSnapshot prefers the VARIS block over pane scaling', () => {
+  const s = core.buildSnapshot({
+    res,
+    panes: [],
+    hpa: {},
+    varis: { ES: { hp: 7400, mhp: 7390 }, NQ: { hp: 28000, mhp: 28100 } },
+    now,
+    token: true,
+    ws: 'open',
+  });
+  assert.equal(s.resRows[0].hpPrice, 7400);
+  assert.equal(s.resRows[0].mhpPrice, 7390);
+  assert.equal(s.resRows[1].hpPrice, 28000);
+  assert.equal(s.resRows[1].mhpPrice, 28100);
+  assert.equal(s.resRows[2].hpPrice, null);
+});
+
 test('pickPanePrice matches an exact root and skips blanks', () => {
   const panes = [
     { root: 'MES', price: 6799, delay: 0 },

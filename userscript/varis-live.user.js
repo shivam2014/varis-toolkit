@@ -220,6 +220,28 @@
     return Number.isFinite(n) ? n : null;
   }
 
+  // Parse the one-tap block written into the VARIS "Data override" input:
+  //   ROOT=ri/ddU/ddL/dynHP/dynMHP/hp/mhp/bullLo/bullHi/bearLo/bearHi
+  // hp/mhp are already scaled to the futures contract by ri.mjs.
+  function parseVarisBlock(text) {
+    const out = {};
+    if (!text || typeof text !== 'string') return out;
+    for (const part of text.split(',')) {
+      const eq = part.indexOf('=');
+      if (eq < 0) continue;
+      const root = part.slice(0, eq).trim().toUpperCase();
+      if (!root) continue;
+      const fields = part.slice(eq + 1).split('/');
+      const hp = numOrNull(fields[5]);
+      const mhp = numOrNull(fields[6]);
+      const hpVal = hp != null && hp > 0 ? hp : null;
+      const mhpVal = mhp != null && mhp > 0 ? mhp : null;
+      if (hpVal == null && mhpVal == null) continue;
+      out[root] = { hp: hpVal, mhp: mhpVal };
+    }
+    return out;
+  }
+
   function ageSeconds(now, at) {
     if (now == null || at == null || at === '') return null;
     const n = Number(now);
@@ -235,7 +257,17 @@
     const hpa = src.hpa || {};
     const now = Number.isFinite(Number(src.now)) ? Number(src.now) : Date.now();
 
+    const block = src.varis || {};
+    const blockLevel = (root, key) => {
+      const b = block[root];
+      const n = b && b[key];
+      const v = numOrNull(n);
+      return v != null && v > 0 ? v : null;
+    };
     const level = (etf, key, root) => {
+      // The one-tap block has the exact futures-scaled hp/mhp for this root.
+      const fromBlock = blockLevel(root, key === 'man_HP' ? 'hp' : 'mhp');
+      if (fromBlock != null) return fromBlock;
       const j = hpa[etf] || {};
       const etfPx = numOrNull(j.Price);
       const futPx = pickPanePrice(panes, root);
@@ -384,6 +416,7 @@
     arbSpeed,
     findPocket,
     pocketStats,
+    parseVarisBlock,
     classifyMessage,
     pickPanePrice,
     tvDelay,
@@ -458,6 +491,8 @@
   let hpaAt = null;
   let hpaBusy = false;
   let panes = [];
+  let varis = null;
+  let varisBusy = false;
   let stopped = false;
 
   function mountPanel() {
@@ -481,7 +516,7 @@
   function paint() {
     if (!panel || !panelText) return;
     panelText.textContent = formatSnapshot(buildSnapshot({
-      res, panes, hpa, now: Date.now(), lastResAt, hpaAt, token: !!token, ws: wsState,
+      res, panes, hpa, varis, now: Date.now(), lastResAt, hpaAt, token: !!token, ws: wsState,
     }));
     panel.style.display = 'block';
   }
@@ -541,6 +576,48 @@
       }
     }
     return out;
+  }
+
+  // Read the VARIS "Data override" block from the chart studies. This gives
+  // exact futures-scaled hp/mhp for every root, even when that root has no pane.
+  async function readVaris(A) {
+    if (!A || typeof A.chart !== 'function') return null;
+    let count = 1;
+    try {
+      if (typeof A.chartsCount === 'function') count = Number(A.chartsCount()) || 1;
+    } catch (e) { count = 1; }
+    for (let i = 0; i < count; i++) {
+      try {
+        const chart = A.chart(i);
+        if (!chart || typeof chart.getAllStudies !== 'function') continue;
+        const studies = await chart.getAllStudies();
+        const study = (studies || []).find((s) => /varis/i.test((s && s.name) || ''));
+        if (!study) continue;
+        const sa = chart.getStudyById(study.id);
+        if (!sa) continue;
+        const info = await sa.getInputsInfo();
+        const field = (info || []).find((x) => /^data override$/i.test((x && x.name) || ''));
+        if (!field) continue;
+        const vals = await sa.getInputValues();
+        const row = (vals || []).find((v) => v && v.id === field.id);
+        const parsed = parseVarisBlock(row && row.value);
+        if (Object.keys(parsed).length) return parsed;
+      } catch (e) { /* study not ready on this pane */ }
+    }
+    return null;
+  }
+
+  async function refreshVaris(A) {
+    if (varisBusy) return;
+    varisBusy = true;
+    try {
+      const next = await readVaris(A);
+      if (next && Object.keys(next).length) {
+        varis = next;
+        paint();
+      }
+    } catch (e) { /* keep the last block */ }
+    finally { varisBusy = false; }
   }
 
   // ── resilience socket ─────────────────────────────────────────────────────
@@ -682,6 +759,9 @@
       paint();
     }, PANE_EVERY_MS);
     panes = readPanes(A);
+
+    setInterval(() => refreshVaris(A), 15000);
+    refreshVaris(A);
 
     loadToken().then(() => {
       connectWs();
