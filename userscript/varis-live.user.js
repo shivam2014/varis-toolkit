@@ -1,0 +1,671 @@
+// ==UserScript==
+// @name         VARIS live
+// @namespace    varis-bands
+// @version      1.0
+// @description  Live Rocket Scooter resilience, ARB and HP pockets on the TradingView mobile chart
+// @match        https://rocket.place/*
+// @match        https://www.tradingview.com/*
+// @grant        GM_setValue
+// @grant        GM_getValue
+// @grant        unsafeWindow
+// @inject-into  page
+// @run-at       document-idle
+// ==/UserScript==
+
+// Two sides, one token:
+//   rocket.place  reads localStorage.token into this script's own GM storage.
+//   tradingview   reads the chart price for the visible index panes, the RS
+//                 resilience socket for the live fields, and /hpa for the
+//                 09:30 walls. No CQG, no order path.
+//
+// The token is only ever written to GM storage and sent to rocketscooter.com.
+// It is never logged, rendered, or sent to TradingView.
+
+(function () {
+  'use strict';
+
+  // ── pure core ─────────────────────────────────────────────────────────────
+  // Kept free of DOM/browser access so tests/varis-live.test.mjs can load the
+  // whole userscript in node:vm and exercise these functions directly.
+
+  const ETF_ROOTS = ['SPY', 'QQQ', 'IWM'];
+
+  const ROOT_ETF = {
+    ES: 'SPY', MES: 'SPY',
+    NQ: 'QQQ', MNQ: 'QQQ',
+    RTY: 'IWM', M2K: 'IWM',
+  };
+
+  const INDEX_ROWS = [
+    { label: 'SP', root: 'ES', etf: 'SPY', mcap: 'smcap', imcap: 'simcap' },
+    { label: 'NQ', root: 'NQ', etf: 'QQQ', mcap: 'nmcap', imcap: 'nimcap' },
+  ];
+
+  function rootFromSymbol(symbol) {
+    if (symbol == null) return null;
+    let base = String(symbol).trim().toUpperCase().split(':').pop().replace(/\s+/g, '');
+    if (!base) return null;
+    if (ETF_ROOTS.indexOf(base) >= 0) return base;
+    // Continuous (NQ1!) and dated (NQZ2026, ESZ26) contracts.
+    base = base.replace(/[FGHJKMNQUVXZ]\d{1,4}$/, '');
+    base = base.replace(/\d!$/, '').replace(/!$/, '');
+    return base || null;
+  }
+
+  function etfForRoot(root) {
+    return ROOT_ETF[root] || null;
+  }
+
+  function thirdFriday(year, monthIndex) {
+    const d = new Date(Date.UTC(year, monthIndex, 1));
+    let n = 0;
+    for (;;) {
+      if (d.getUTCDay() === 5 && ++n === 3) return d.toISOString().slice(0, 10);
+      d.setUTCDate(d.getUTCDate() + 1);
+    }
+  }
+
+  function nearestMonthlyExpiry(todayYmd) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(todayYmd || ''));
+    if (!m) throw new Error('date must be YYYY-MM-DD');
+    const y = Number(m[1]);
+    const mo = Number(m[2]) - 1;
+    let exp = thirdFriday(y, mo);
+    // On expiry day itself the current month is still the nearest expiry.
+    if (exp < todayYmd) exp = thirdFriday(y, mo + 1);
+    return exp;
+  }
+
+  function etParts(date) {
+    const f = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'America/New_York', hourCycle: 'h23',
+      year: 'numeric', month: '2-digit', day: '2-digit',
+      hour: '2-digit', minute: '2-digit', second: '2-digit',
+    }).formatToParts(date);
+    const g = (t) => (f.find((p) => p.type === t) || {}).value || '';
+    const hour = Number(g('hour'));
+    return {
+      ymd: `${g('year')}-${g('month')}-${g('day')}`,
+      mins: hour * 60 + Number(g('minute')),
+      hhmmss: `${g('hour')}:${g('minute')}:${g('second')}`,
+    };
+  }
+
+  function hpaAllowed(mins) {
+    return mins < 8 * 60 || mins >= 9 * 60 + 30;
+  }
+
+  function arbSpeed(mcap, imcap, futuresPrice) {
+    const a = Number(mcap);
+    const b = Number(imcap);
+    const p = Number(futuresPrice);
+    if (!Number.isFinite(a) || !Number.isFinite(b) || !Number.isFinite(p)) return null;
+    if (a <= 0 || b <= 0 || p <= 0) return null;
+    return (b - a) / (a / p);
+  }
+
+  function findPocket(price, walls) {
+    const px = Number(price);
+    if (!Number.isFinite(px) || px <= 0 || !Array.isArray(walls)) return null;
+    const dense = walls
+      .filter((w) => w && typeof w === 'object')
+      .map((w) => ({ call: Number(w.call), put: Number(w.put), strike: Number(w.strike) }))
+      .filter((w) => Number.isFinite(w.strike) && (w.call > 0 || w.put > 0))
+      .sort((a, b) => a.strike - b.strike);
+    if (!dense.length) return null;
+    if (px < dense[0].strike || px > dense[dense.length - 1].strike) return null;
+
+    let prev = dense[0];
+    for (let i = 0; i < dense.length; i++) {
+      const w = dense[i];
+      if (w.strike >= px) {
+        if (w.call > 0 && prev.call > 0) return null;
+        if (w.put > 0 && prev.put > 0) return null;
+        if (w.call > 0 && prev.put > 0) return { type: 'liquidity', lo: prev.strike, hi: w.strike };
+        if (w.put > 0 && prev.call > 0) return { type: 'illiquidity', lo: prev.strike, hi: w.strike };
+      }
+      prev = w;
+    }
+    return null;
+  }
+
+  function pocketStats(price, walls, factor) {
+    const px = Number(price);
+    const f = factor == null ? 1 : Number(factor);
+    if (!Number.isFinite(px) || px <= 0 || !Number.isFinite(f) || f <= 0) return null;
+    const scaled = (Array.isArray(walls) ? walls : [])
+      .filter((w) => w && typeof w === 'object')
+      .map((w) => ({ call: w.call, put: w.put, strike: Number(w.strike) * f }));
+    const p = findPocket(px, scaled);
+    if (!p) return null;
+    const lo = p.lo;
+    const hi = p.hi;
+    return {
+      type: p.type === 'liquidity' ? 'L' : 'I',
+      lo,
+      hi,
+      up: Math.abs((100 * (hi - px)) / px),
+      down: Math.abs((100 * (px - lo)) / lo),
+    };
+  }
+
+  function classifyMessage(raw) {
+    const s = typeof raw === 'string' ? raw : String(raw == null ? '' : raw);
+    if (!s) return { kind: 'other', value: null };
+    if (s === 'ping' || s === '"ping"') return { kind: 'ping', value: null };
+    if (s.indexOf('auth-failed') >= 0) return { kind: 'auth', value: null };
+
+    let j;
+    try { j = JSON.parse(s); } catch (e) { return { kind: 'other', value: null }; }
+    if (Array.isArray(j)) {
+      const last = j[j.length - 1];
+      if (!last || !last.val) return { kind: 'other', value: null };
+      return { kind: 'rows', value: last.val };
+    }
+    if (!j || typeof j !== 'object') return { kind: 'other', value: null };
+    if (j['auth-failed']) return { kind: 'auth', value: null };
+    if (j.srhg != null) return { kind: 'live', value: j };
+    if (j.alerts) return { kind: 'alerts', value: j };
+    return { kind: 'other', value: null };
+  }
+
+  function pickPanePrice(panes, root) {
+    if (!Array.isArray(panes)) return null;
+    for (const pane of panes) {
+      if (!pane || pane.root !== root) continue;
+      const n = Number(pane.price);
+      if (Number.isFinite(n) && n > 0) return n;
+    }
+    return null;
+  }
+
+  function tvDelay(panes) {
+    if (!Array.isArray(panes)) return null;
+    for (const pane of panes) {
+      const raw = pane && pane.delay;
+      if (raw == null || raw === '' || raw === 0 || raw === '0') continue;
+      if (typeof raw === 'boolean') return raw ? true : null;
+      const n = Number(raw);
+      if (Number.isFinite(n)) return n;
+      return String(raw);
+    }
+    return null;
+  }
+
+  function numOrNull(v) {
+    if (v == null || v === '') return null;
+    const n = Number(v);
+    return Number.isFinite(n) ? n : null;
+  }
+
+  function ageSeconds(now, at) {
+    if (now == null || at == null || at === '') return null;
+    const n = Number(now);
+    const a = Number(at);
+    if (!Number.isFinite(n) || !Number.isFinite(a) || a > n) return null;
+    return Math.max(0, Math.round((n - a) / 1000));
+  }
+
+  function buildSnapshot(input) {
+    const src = input || {};
+    const r = src.res || {};
+    const panes = Array.isArray(src.panes) ? src.panes : [];
+    const hpa = src.hpa || {};
+    const now = Number.isFinite(Number(src.now)) ? Number(src.now) : Date.now();
+
+    const resRows = [
+      { label: 'SP', hg: numOrNull(r.srhg), mhp: numOrNull(r.srmhp), hp: numOrNull(r.shp), dd: numOrNull(r.sdd) },
+      { label: 'NQ', hg: numOrNull(r.nrhg), mhp: numOrNull(r.nrmhp), hp: numOrNull(r.nhp), dd: null },
+      { label: 'RU', hg: numOrNull(r.ruhg), mhp: null, hp: null, dd: null },
+    ];
+
+    const arbRows = INDEX_ROWS.map((row) => {
+      const price = pickPanePrice(panes, row.root);
+      return {
+        label: row.root,
+        price,
+        speed: price == null ? null : arbSpeed(r[row.mcap], r[row.imcap], price),
+      };
+    });
+
+    const pocketRows = [];
+    for (const etf of ETF_ROOTS) {
+      const j = hpa[etf];
+      const px = numOrNull(j && j.Price);
+      if (!j || px == null || px <= 0 || !Array.isArray(j.man_HP_walls)) continue;
+      const stats = pocketStats(px, j.man_HP_walls, 1);
+      if (stats) pocketRows.push(Object.assign({ label: etf }, stats));
+    }
+    for (const row of INDEX_ROWS) {
+      const j = hpa[row.etf];
+      const etfPx = numOrNull(j && j.Price);
+      const futPx = pickPanePrice(panes, row.root);
+      if (!j || etfPx == null || etfPx <= 0 || !Array.isArray(j.man_HP_walls) || futPx == null) continue;
+      const stats = pocketStats(futPx, j.man_HP_walls, futPx / etfPx);
+      if (stats) pocketRows.push(Object.assign({ label: row.root }, stats));
+    }
+
+    return {
+      now,
+      resRows,
+      arbRows,
+      pocketRows,
+      hpaReady: ETF_ROOTS.some((etf) => {
+        const j = hpa[etf];
+        return !!j && Array.isArray(j.man_HP_walls) && Number(j.Price) > 0;
+      }),
+      delay: tvDelay(panes),
+      resAge: ageSeconds(now, src.lastResAt),
+      hpaAge: ageSeconds(now, src.hpaAt),
+      token: !!src.token,
+      ws: src.ws || 'off',
+    };
+  }
+
+  function padRight(s, n) {
+    s = String(s);
+    while (s.length < n) s += ' ';
+    return s;
+  }
+
+  function padLeft(s, n) {
+    s = String(s);
+    while (s.length < n) s = ' ' + s;
+    return s;
+  }
+
+  function fmt(v, digits) {
+    if (v == null || !Number.isFinite(Number(v))) return '—';
+    return Number(v).toFixed(digits);
+  }
+
+  function formatSnapshot(s) {
+    const src = s || {};
+    const now = Number.isFinite(Number(src.now)) ? Number(src.now) : Date.now();
+    const at = etParts(new Date(now));
+    const ws = src.ws === 'open' ? 'open'
+      : src.ws === 'connecting' ? '…'
+        : src.ws === 'auth' ? 'auth' : 'off';
+    const lines = [];
+
+    let head = `RS LIVE  ${at.hhmmss} ET  ws ${ws}`;
+    if (src.resAge != null) head += `  res ${src.resAge}s`;
+    if (src.hpaAge != null) head += `  hpa ${src.hpaAge}s`;
+    lines.push(head);
+    if (!src.token) lines.push('no RS token — open rocket.place once');
+    else if (src.ws === 'auth') lines.push('token rejected — open rocket.place to refresh');
+
+    lines.push('RESILIENCE  (RS %)');
+    lines.push('      ' + padLeft('HG', 8) + padLeft('MHP', 8) + padLeft('HP', 8) + padLeft('DD', 8));
+    for (const row of src.resRows || []) {
+      lines.push(padRight(row.label, 6)
+        + padLeft(fmt(row.hg, 2), 8) + padLeft(fmt(row.mhp, 2), 8)
+        + padLeft(fmt(row.hp, 2), 8) + padLeft(fmt(row.dd, 2), 8));
+    }
+
+    lines.push('ARB  (index points)');
+    lines.push('      ' + padLeft('PX', 10) + padLeft('SPEED', 10));
+    for (const row of src.arbRows || []) {
+      lines.push(padRight(row.label, 6) + padLeft(fmt(row.price, 2), 10) + padLeft(fmt(row.speed, 3), 10));
+    }
+
+    lines.push('POCKETS  (09:30 walls)');
+    if (!(src.pocketRows || []).length) {
+      lines.push(src.hpaReady ? '  no pocket in range' : '  waiting for /hpa…');
+    } else {
+      lines.push('      ' + padRight('TYPE', 6) + padLeft('RANGE', 19) + padLeft('UP%', 8) + padLeft('DN%', 8));
+      for (const row of src.pocketRows) {
+        const range = `${fmt(row.lo, 2)}-${fmt(row.hi, 2)}`;
+        lines.push(padRight(row.label, 6) + padRight(row.type, 6)
+          + padLeft(range, 19) + padLeft(fmt(row.up, 2), 8) + padLeft(fmt(row.down, 2), 8));
+      }
+    }
+
+    if (src.delay != null) lines.push(src.delay === true ? 'TV delayed' : `TV delay ${src.delay}`);
+    return lines.join('\n');
+  }
+
+  const core = {
+    ETF_ROOTS,
+    ROOT_ETF,
+    INDEX_ROWS,
+    rootFromSymbol,
+    etfForRoot,
+    thirdFriday,
+    nearestMonthlyExpiry,
+    etParts,
+    hpaAllowed,
+    arbSpeed,
+    findPocket,
+    pocketStats,
+    classifyMessage,
+    pickPanePrice,
+    tvDelay,
+    buildSnapshot,
+    formatSnapshot,
+  };
+
+  if (typeof globalThis !== 'undefined' && globalThis.__VARIS_LIVE_CORE_ONLY__) {
+    globalThis.VarisLiveCore = core;
+    return;
+  }
+
+  // ── runtime ───────────────────────────────────────────────────────────────
+
+  const API = 'https://rocketscooter.com/platform/api/v1';
+  const WS_URL = 'wss://rocketscooter.com/resilience';
+  const TOKEN_KEY = 'rsToken';
+  const TOKEN_WATCH_MS = 15_000;
+  const HPA_EVERY_MS = 60_000;
+  const PANE_EVERY_MS = 1_000;
+
+  const HOST = location.hostname;
+  const IS_RS = HOST.indexOf('rocket.place') >= 0;
+  const IS_TV = HOST.indexOf('tradingview.com') >= 0;
+
+  const gmGet = async (key) => {
+    try { return await GM_getValue(key, null); } catch (e) { return null; }
+  };
+  const gmSet = async (key, value) => {
+    try { await GM_setValue(key, value); return true; } catch (e) { return false; }
+  };
+
+  function tokenFromRecord(record) {
+    if (!record) return null;
+    if (typeof record === 'string') return record;
+    return record.token || null;
+  }
+
+  // ── rocket.place: capture the token this script's own GM storage ──────────
+
+  if (IS_RS) {
+    let saved = null;
+    const capture = async () => {
+      let token = null;
+      try { token = localStorage.getItem('token'); } catch (e) { /* private mode */ }
+      if (!token || token === saved) return;
+      saved = token;
+      if (!(await gmSet(TOKEN_KEY, { token, at: Date.now() }))) saved = null;
+    };
+    capture();
+    const timer = setInterval(capture, 1500);
+    window.addEventListener('beforeunload', () => clearInterval(timer));
+    return;
+  }
+
+  if (!IS_TV) return;
+
+  const W = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
+  const tvApi = () => W.TradingViewApi || null;
+
+  let panel = null;
+  let panelText = null;
+  let token = null;
+  let deadToken = null;
+  let ws = null;
+  let wsState = 'off';
+  let wsAttempt = 0;
+  let reconnectTimer = null;
+  let res = null;
+  let lastResAt = null;
+  let hpa = {};
+  let hpaAt = null;
+  let hpaBusy = false;
+  let panes = [];
+  let stopped = false;
+
+  function mountPanel() {
+    if (panel && panel.isConnected) return;
+    panel = document.createElement('div');
+    panel.id = 'varis-live-panel';
+    Object.assign(panel.style, {
+      position: 'fixed', left: '8px', bottom: '48px', zIndex: '2147483646',
+      maxWidth: 'min(96vw, 520px)', padding: '5px 7px', borderRadius: '8px',
+      background: 'rgba(8,10,14,.82)', color: '#e8edf5',
+      font: '10px/1.25 ui-monospace, SFMono-Regular, Menlo, monospace',
+      whiteSpace: 'pre', overflow: 'hidden', pointerEvents: 'none',
+      userSelect: 'none', boxShadow: '0 4px 14px rgba(0,0,0,.35)',
+    });
+    panelText = document.createElement('div');
+    panelText.style.whiteSpace = 'pre';
+    panel.appendChild(panelText);
+    document.body.appendChild(panel);
+  }
+
+  function paint() {
+    if (!panel || !panelText) return;
+    panelText.textContent = formatSnapshot(buildSnapshot({
+      res, panes, hpa, now: Date.now(), lastResAt, hpaAt, token: !!token, ws: wsState,
+    }));
+    panel.style.display = 'block';
+  }
+
+  function setWs(state) {
+    wsState = state;
+    paint();
+  }
+
+  async function loadToken() {
+    token = tokenFromRecord(await gmGet(TOKEN_KEY));
+    if (!token) setWs('off');
+  }
+
+  // ── chart panes ───────────────────────────────────────────────────────────
+
+  function readPanes(A) {
+    const out = [];
+    let count = 0;
+    let probe = false;
+    try {
+      if (typeof A.chartsCount === 'function') count = Number(A.chartsCount()) || 0;
+    } catch (e) { count = 0; }
+    if (!count) { count = 8; probe = true; }
+
+    for (let i = 0; i < count; i++) {
+      try {
+        const chart = A.chart(i);
+        if (!chart) {
+          if (probe && i > 0) break;
+          continue;
+        }
+        const symbol = typeof chart.symbol === 'function' ? chart.symbol() : '';
+        const root = rootFromSymbol(symbol);
+        if (!root) continue;
+
+        let delay = null;
+        try {
+          const ext = typeof chart.symbolExt === 'function' ? chart.symbolExt() : null;
+          if (ext && ext.delay != null) delay = ext.delay;
+        } catch (e) { /* not ready */ }
+
+        let price = null;
+        try {
+          const last = chart.getSeries().data().last();
+          const value = last && last.value;
+          const close = value && typeof value === 'object' && value.length >= 5 ? value[4] : null;
+          const n = Number(close);
+          if (Number.isFinite(n) && n > 0) price = n;
+        } catch (e) { /* series not ready */ }
+
+        out.push({ root, price, delay });
+      } catch (e) {
+        if (probe && i > 0) break;
+      }
+    }
+    return out;
+  }
+
+  // ── resilience socket ─────────────────────────────────────────────────────
+
+  function scheduleReconnect() {
+    if (stopped) return;
+    clearTimeout(reconnectTimer);
+    const wait = Math.min(30_000, 3_000 * Math.pow(2, Math.min(wsAttempt, 3)));
+    wsAttempt += 1;
+    reconnectTimer = setTimeout(connectWs, wait);
+  }
+
+  function connectWs() {
+    if (stopped) return;
+    if (!token) { setWs('off'); return; }
+    if (deadToken === token) { setWs('auth'); return; }
+    clearTimeout(reconnectTimer);
+    setWs('connecting');
+
+    let sock;
+    try { sock = new WebSocket(WS_URL); } catch (e) { scheduleReconnect(); return; }
+    ws = sock;
+
+    sock.onopen = () => {
+      wsAttempt = 0;
+      setWs('open');
+      try { sock.send('hello:' + token); } catch (e) { /* closed immediately */ }
+    };
+
+    sock.onmessage = (event) => {
+      const msg = classifyMessage(event && event.data);
+      if (msg.kind === 'auth') { authFailed(); return; }
+      if (msg.kind === 'rows' && msg.value) {
+        res = Object.assign({}, res, msg.value);
+        lastResAt = Date.now();
+        paint();
+        return;
+      }
+      if (msg.kind === 'live' && msg.value) {
+        res = msg.value;
+        lastResAt = Date.now();
+        paint();
+        return;
+      }
+    };
+
+    sock.onerror = () => { /* close follows */ };
+
+    sock.onclose = () => {
+      if (ws === sock) ws = null;
+      if (stopped) return;
+      if (!token || deadToken === token) { setWs(token ? 'auth' : 'off'); return; }
+      setWs('connecting');
+      scheduleReconnect();
+    };
+  }
+
+  async function authFailed() {
+    deadToken = token;
+    setWs('auth');
+    try { if (ws) ws.close(); } catch (e) { /* already closed */ }
+    const next = tokenFromRecord(await gmGet(TOKEN_KEY));
+    if (next && next !== deadToken) {
+      token = next;
+      deadToken = null;
+      wsAttempt = 0;
+      connectWs();
+      refreshHpa();
+    }
+  }
+
+  function pickUpToken() {
+    if (token && wsState !== 'auth') return;
+    gmGet(TOKEN_KEY).then((record) => {
+      const next = tokenFromRecord(record);
+      if (!next || next === token) return;
+      token = next;
+      deadToken = null;
+      wsAttempt = 0;
+      connectWs();
+      refreshHpa();
+    });
+  }
+
+  // ── /hpa ──────────────────────────────────────────────────────────────────
+
+  async function refreshHpa() {
+    if (hpaBusy || !token) return;
+    const et = etParts(new Date());
+    if (!hpaAllowed(et.mins)) return;
+
+    hpaBusy = true;
+    try {
+      const exp = nearestMonthlyExpiry(et.ymd);
+      const next = Object.assign({}, hpa);
+      let ok = false;
+      for (const etf of ETF_ROOTS) {
+        const body = JSON.stringify({
+          symbol: etf.toLowerCase(), filter: 'auto', mode: 'weekly',
+          monthlyExp: exp, date: et.ymd,
+        });
+        const response = await fetch(API + '/hpa', {
+          method: 'POST',
+          headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+          body,
+        });
+        if (response.status === 401 || response.status === 403) {
+          authFailed();
+          return;
+        }
+        if (!response.ok) continue;
+        let json = null;
+        try { json = await response.json(); } catch (e) { json = null; }
+        if (json && Array.isArray(json.man_HP_walls) && Number(json.Price) > 0) {
+          next[etf] = json;
+          ok = true;
+        }
+      }
+      if (ok) {
+        hpa = next;
+        hpaAt = Date.now();
+        paint();
+      }
+    } catch (e) {
+      // Offline or the platform is between sessions: keep the last walls.
+    } finally {
+      hpaBusy = false;
+    }
+  }
+
+  // ── boot ──────────────────────────────────────────────────────────────────
+
+  function start(A) {
+    mountPanel();
+    paint();
+
+    setInterval(() => {
+      panes = readPanes(A);
+      paint();
+    }, PANE_EVERY_MS);
+    panes = readPanes(A);
+
+    loadToken().then(() => {
+      connectWs();
+      refreshHpa();
+    });
+
+    setInterval(pickUpToken, TOKEN_WATCH_MS);
+    setInterval(refreshHpa, HPA_EVERY_MS);
+    document.addEventListener('visibilitychange', paint);
+    window.addEventListener('beforeunload', () => {
+      stopped = true;
+      clearTimeout(reconnectTimer);
+      try { if (ws) ws.close(); } catch (e) { /* already closed */ }
+    });
+  }
+
+  let waited = 0;
+  const boot = setInterval(() => {
+    const A = tvApi();
+    if (A) {
+      clearInterval(boot);
+      start(A);
+      return;
+    }
+    waited += 1;
+    if (waited >= 40) {
+      clearInterval(boot);
+      // Desktop builds do not expose TradingViewApi; stay quiet there.
+      if (/Mobi|Android|iPhone|iPad/i.test(navigator.userAgent)) {
+        mountPanel();
+        if (panelText) panelText.textContent = 'VARIS live: chart API not found';
+      }
+    }
+  }, 500);
+})();
