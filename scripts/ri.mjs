@@ -393,11 +393,13 @@ async function hpaLevels(token, etfs, date, monthlyExp) {
   const out = {};
   for (const etf of etfs) {
     try {
-      const j = await api('/hpa', {
-        token,
-        method: 'POST',
-        body: { symbol: etf.toLowerCase(), filter: 'auto', mode: 'weekly', monthlyExp, date },
-      });
+      const body = { symbol: etf.toLowerCase(), filter: 'auto', mode: 'weekly', monthlyExp, date };
+      let j = await api('/hpa', { token, method: 'POST', body });
+      // the big chains (SPY, GLD, SLV) intermittently come back empty; one retry
+      if (!j || j.error || !(Number(j.man_HP) > 0)) {
+        await new Promise((res) => setTimeout(res, 1200));
+        j = await api('/hpa', { token, method: 'POST', body });
+      }
       const hp = Number(j?.man_HP);
       const mhp = Number(j?.man_MHP);
       const prevClose = Number(j?.PrevDayClose);

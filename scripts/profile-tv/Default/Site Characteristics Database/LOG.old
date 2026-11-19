@@ -1,2 +1,3 @@
-2026/11/16-05:00:24.146 3cd613f Creating DB /Users/shivam94/varis-toolkit/scripts/profile-tv/Default/Site Characteristics Database since it was missing.
-2026/11/16-05:00:24.158 3cd613f Reusing MANIFEST /Users/shivam94/varis-toolkit/scripts/profile-tv/Default/Site Characteristics Database/MANIFEST-000001
+2026/11/19-21:11:17.437 46de918 Reusing MANIFEST /Users/shivam94/varis-toolkit/scripts/profile-tv/Default/Site Characteristics Database/MANIFEST-000001
+2026/11/19-21:11:17.437 46de918 Recovering log #3
+2026/11/19-21:11:17.437 46de918 Reusing old log /Users/shivam94/varis-toolkit/scripts/profile-tv/Default/Site Characteristics Database/000003.log 

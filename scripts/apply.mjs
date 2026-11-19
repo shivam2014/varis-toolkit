@@ -108,12 +108,6 @@ const result = await page.evaluate(async (b) => {
     await new Promise((r) => setTimeout(r, 1500));
     saved = (typeof A.shouldBeSaved === 'function' && A.shouldBeSaved()) ? 'save needs a name' : 'saved';
   } catch (e) { saved = 'save failed: ' + (e && e.message ? e.message : e); }
-
-  // Templates survive where a layout sync does not: refresh 'tmp' after each write.
-  try {
-    await A.chart(varisPane || 0).createStudyTemplate('tmp');
-    saved += ' · tmp saved';
-  } catch (e) { saved += ' · tmp save failed'; }
   return { text: parts.join(' · ') + ' · ' + saved };
 }, block);
 

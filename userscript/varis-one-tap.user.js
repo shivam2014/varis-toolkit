@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         VARIS one-tap
 // @namespace    varis-bands
-// @version      6.4
+// @version      6.6
 // @description  Pulls the Rocket Scooter block and writes it into the VARIS indicator on TradingView
 // @match        https://rocket.place/pro-plus/*
 // @match        https://www.tradingview.com/*
@@ -182,19 +182,25 @@
   }
 
   async function postHpa(etf, date, exp, token) {
-    try {
-      const r = await fetch('https://rocketscooter.com/platform/api/v1/hpa', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
-        body: JSON.stringify({ symbol: etf.toLowerCase(), filter: 'auto', mode: 'weekly', monthlyExp: exp, date }),
-      });
-      if (!r.ok) return null;
-      const j = await r.json();
-      if (!j || j.error || !j.man_HP || !j.man_MHP) return null;
-      return { hp: Number(j.man_HP), mhp: Number(j.man_MHP), prevClose: Number(j.PrevDayClose) };
-    } catch (e) {
-      return null;
+    const body = { symbol: etf.toLowerCase(), filter: 'auto', mode: 'weekly', monthlyExp: exp, date };
+    // the big chains (SPY, GLD, SLV) intermittently come back empty; one retry
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const r = await fetch('https://rocketscooter.com/platform/api/v1/hpa', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+          body: JSON.stringify(body),
+        });
+        if (r.ok) {
+          const j = await r.json();
+          if (j && !j.error && j.man_HP > 0 && j.man_MHP > 0) {
+            return { hp: Number(j.man_HP), mhp: Number(j.man_MHP), prevClose: Number(j.PrevDayClose) };
+          }
+        }
+      } catch (e) {}
+      await new Promise((res) => setTimeout(res, 1200));
     }
+    return null;
   }
 
   // ── API ───────────────────────────────────────────────────────────────────
@@ -609,7 +615,7 @@
     const head = document.createElement('div');
     head.style.cssText = 'display:flex;align-items:center;gap:8px;margin-bottom:6px;cursor:move;touch-action:none';
     const title = document.createElement('div');
-    title.textContent = 'VARIS one-tap v6.4';
+    title.textContent = 'VARIS one-tap v6.6';
     title.style.cssText = 'font-weight:600;flex:1';
     const closeBtn = document.createElement('button');
     closeBtn.textContent = '×';
@@ -648,25 +654,6 @@
       }
     }
 
-    // A template is only worth saving from a chart that still holds the full
-    // study set. Loading "clean" and adding VARIS by hand would otherwise
-    // overwrite 'tmp' with a two-study chart.
-    const TPL_KEY = 'tplStudies';
-
-    async function saveTemplate(studyCount, paneIdx) {
-      const A = tvApi();
-      const prev = await gmGet(TPL_KEY);
-      if (typeof prev === 'number' && studyCount < prev) {
-        return TEMPLATE + ' kept (p' + ((paneIdx || 0) + 1) + ': ' + studyCount + ' < ' + prev + ' studies)';
-      }
-      try {
-        await A.chart(paneIdx || 0).createStudyTemplate(TEMPLATE);
-        await gmSet(TPL_KEY, studyCount);
-        return TEMPLATE + ' saved (p' + ((paneIdx || 0) + 1) + ')';
-      } catch (e) {
-        return TEMPLATE + ' save failed';
-      }
-    }
 
     async function runApply() {
       status.textContent = 'fetching…';
@@ -674,19 +661,9 @@
       if (fresh.error) { status.textContent = fresh.error; return fresh.error; }
       status.textContent = fresh.roots + ' symbols · ' + fresh.date + ' · writing…';
       const res = await applyToPanes(fresh.block);
-      let studyCount = 0;
-      const paneIdx = res.pane || 0;
-      if (!res.error) {
-        // getAllStudies() is an array on this build, a promise on others
-        try {
-          const all = await tvApi().chart(paneIdx).getAllStudies();
-          studyCount = Array.isArray(all) ? all.length : 0;
-        } catch (e) { studyCount = 0; }
-      }
-      const tpl = res.error ? '' : await saveTemplate(studyCount, paneIdx);
       status.textContent = res.error
         ? res.error
-        : fresh.roots + ' symbols · ' + fresh.date + '\n' + res.text + '\n' + tpl;
+        : fresh.roots + ' symbols · ' + fresh.date + '\n' + res.text;
       return res.error || res.text;
     }
 
