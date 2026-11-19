@@ -40,6 +40,20 @@
   // pocket rows when the full-size contract is not on the layout.
   const MICRO_ALIAS = { MNQ: 'NQ', MES: 'ES', M2K: 'RTY' };
 
+  // TradingView's own scanner quote, used only when the root has no pane.
+  const QUOTE_SYMBOL = { ES: 'CME_MINI:ES1!', NQ: 'CME_MINI:NQ1!', RTY: 'CME_MINI:RTY1!' };
+
+  function scannerSymbol(root) {
+    return QUOTE_SYMBOL[root] || null;
+  }
+
+  function parseScannerQuote(json) {
+    if (!json || typeof json !== 'object') return null;
+    const price = Number(json.close);
+    if (!Number.isFinite(price) || price <= 0) return null;
+    return { price, mode: json.update_mode || null };
+  }
+
   const INDEX_ROWS = [
     { label: 'SP', root: 'ES', etf: 'SPY', mcap: 'smcap', imcap: 'simcap' },
     { label: 'NQ', root: 'NQ', etf: 'QQQ', mcap: 'nmcap', imcap: 'nimcap' },
@@ -200,7 +214,7 @@
     return { kind: 'other', value: null };
   }
 
-  function pickPanePrice(panes, root) {
+  function pickPanePrice(panes, root, quotes) {
     if (!Array.isArray(panes)) return null;
     const priceOf = (pane) => {
       const n = Number(pane && pane.price);
@@ -219,7 +233,9 @@
         if (n != null) return n;
       }
     }
-    return null;
+    const q = quotes && quotes[root];
+    const n = Number(q && q.price);
+    return Number.isFinite(n) && n > 0 ? n : null;
   }
 
   function tvDelay(panes) {
@@ -475,6 +491,7 @@
 
     const block = src.varis || {};
     const risk = src.risk || {};
+    const quotes = src.quotes || {};
     const blockLevel = (root, key) => {
       const b = block[root];
       const n = b && b[key];
@@ -493,7 +510,7 @@
       const prev = numOrNull(j.PrevDayClose);
       if (v != null && r && r.close > 0 && prev > 0) return v * (r.close / prev);
       const etfPx = numOrNull(j.Price);
-      const futPx = pickPanePrice(panes, root);
+      const futPx = pickPanePrice(panes, root, quotes);
       if (v == null || etfPx == null || etfPx <= 0 || futPx == null) return null;
       return v * (futPx / etfPx);
     };
@@ -516,7 +533,7 @@
     ];
 
     const arbRows = INDEX_ROWS.map((row) => {
-      const price = pickPanePrice(panes, row.root);
+      const price = pickPanePrice(panes, row.root, quotes);
       return {
         label: row.root,
         price,
@@ -535,7 +552,7 @@
     for (const row of INDEX_ROWS) {
       const j = hpa[row.etf];
       const etfPx = numOrNull(j && j.Price);
-      const futPx = pickPanePrice(panes, row.root);
+      const futPx = pickPanePrice(panes, row.root, quotes);
       if (!j || etfPx == null || etfPx <= 0 || !Array.isArray(j.man_HP_walls) || futPx == null) continue;
       const stats = pocketStats(futPx, j.man_HP_walls, futPx / etfPx);
       if (stats) pocketRows.push(Object.assign({ label: row.root }, stats));
@@ -630,6 +647,9 @@
     ETF_ROOTS,
     ROOT_ETF,
     MICRO_ALIAS,
+    QUOTE_SYMBOL,
+    scannerSymbol,
+    parseScannerQuote,
     INDEX_ROWS,
     rootFromSymbol,
     etfForRoot,
@@ -726,6 +746,7 @@
   let hpaBusy = false;
   let risk = {};
   let riskBusy = false;
+  let quotes = {};
   let panes = [];
   let varis = null;
   let varisBusy = false;
@@ -759,7 +780,7 @@
   function paint() {
     if (!panel || !panelText) return;
     panelText.textContent = formatSnapshot(buildSnapshot({
-      res, panes, hpa, varis, risk, now: Date.now(), lastResAt, hpaAt, token: !!token, ws: wsState,
+      res, panes, hpa, varis, risk, quotes, now: Date.now(), lastResAt, hpaAt, token: !!token, ws: wsState,
       mapStatus: monthlyStatus,
     }));
     panel.style.display = 'block';
@@ -1230,6 +1251,29 @@
     }
   }
 
+  async function refreshQuotes() {
+    for (const root of ['ES', 'NQ', 'RTY']) {
+      if (pickPanePrice(panes, root)) continue;
+      const sym = scannerSymbol(root);
+      if (!sym) continue;
+      try {
+        const r = await fetch(
+          'https://scanner.tradingview.com/symbol?symbol=' + encodeURIComponent(sym)
+          + '&fields=close,update_mode&no_404=true',
+          { credentials: 'include' },
+        );
+        if (!r.ok) continue;
+        let json = null;
+        try { json = await r.json(); } catch (e) { json = null; }
+        const q = parseScannerQuote(json);
+        if (q) quotes[root] = q;
+      } catch (e) {
+        // Keep the last scanner quote.
+      }
+    }
+    paint();
+  }
+
   function start(A) {
     mountPanel();
     paint();
@@ -1244,6 +1288,9 @@
 
     setInterval(() => refreshVaris(A), 15000);
     refreshVaris(A);
+
+    setInterval(refreshQuotes, 5000);
+    refreshQuotes();
 
     loadToken().then(() => {
       connectWs();

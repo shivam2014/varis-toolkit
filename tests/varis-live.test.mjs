@@ -298,6 +298,44 @@ test('buildSnapshot uses /ddbands close when the block has zeroes and no pane ex
   assert.ok(Math.abs(s.resRows[2].hpPrice - rtyHp) < 1e-9);
 });
 
+test('scannerSymbol maps each root to the CME continuous contract', () => {
+  assert.equal(core.scannerSymbol('ES'), 'CME_MINI:ES1!');
+  assert.equal(core.scannerSymbol('NQ'), 'CME_MINI:NQ1!');
+  assert.equal(core.scannerSymbol('RTY'), 'CME_MINI:RTY1!');
+  assert.equal(core.scannerSymbol('GC'), null);
+});
+
+test('parseScannerQuote reads a streaming close', () => {
+  assert.deepEqual(plain(core.parseScannerQuote({ close: 7179.5, update_mode: 'streaming' })), {
+    price: 7179.5,
+    mode: 'streaming',
+  });
+  assert.equal(core.parseScannerQuote({ close: 0 }), null);
+  assert.equal(core.parseScannerQuote(null), null);
+});
+
+test('pickPanePrice falls back to a scanner quote when the pane is absent', () => {
+  const quotes = { ES: { price: 7179.5 } };
+  assert.equal(core.pickPanePrice([], 'ES', quotes), 7179.5);
+  assert.equal(core.pickPanePrice([{ root: 'MES', alias: 'ES', price: 7180 }], 'ES', quotes), 7180);
+  assert.equal(core.pickPanePrice([], 'NQ', quotes), null);
+});
+
+test('buildSnapshot fills ARB from scanner quotes without a pane', () => {
+  const s = core.buildSnapshot({
+    res,
+    panes: [],
+    hpa: {},
+    quotes: { ES: { price: 7179.5 }, NQ: { price: 26500 } },
+    now,
+    token: true,
+    ws: 'open',
+  });
+  assert.equal(s.arbRows[0].price, 7179.5);
+  assert.ok(Number.isFinite(s.arbRows[0].speed));
+  assert.equal(s.arbRows[1].price, 26500);
+});
+
 test('pickPanePrice matches an exact root and skips blanks', () => {
   const panes = [
     { root: 'MES', price: 6799, delay: 0 },
