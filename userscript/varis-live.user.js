@@ -933,7 +933,10 @@
       try { json = await response.json(); } catch (e) { json = null; }
       const entries = parseMonthlyMap(json);
       monthly[etf] = { date, at: Date.now(), entries };
-      if (!entries.length) monthlyStatus = 'map empty';
+      if (!entries.length) {
+        monthlyStatus = 'map empty';
+        return false;
+      }
       return true;
     } catch (e) {
       monthly[etf] = { date, at: Date.now(), entries: [] };
