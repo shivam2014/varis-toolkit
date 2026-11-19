@@ -234,13 +234,30 @@ pickMonth(string mapStr, string want) =>
     [px, code]
 
 string chartMonth = ""
-int tkLen = str.length(syminfo.ticker)
-if tkLen > 5 and not str.endswith(syminfo.ticker, "!")
-    float yrNum = str.tonumber(str.substring(syminfo.ticker, tkLen - 4, tkLen))
-    if not na(yrNum)
-        string stem = str.substring(syminfo.ticker, 0, tkLen - 4)
-        if str.length(stem) > 0
-            chartMonth := str.substring(stem, str.length(stem) - 1, str.length(stem)) + str.substring(syminfo.ticker, tkLen - 2, tkLen)
+
+// 1. Continuous series (MNQ1!): TradingView itself says which contract the
+//    series currently maps to. syminfo.current_contract is na otherwise.
+string cc = syminfo.current_contract
+if not na(cc) and str.length(cc) > 5
+    int colon = str.pos(cc, ":")
+    string symPart = na(colon) ? cc : str.substring(cc, colon + 1, str.length(cc))
+    int ccLen = str.length(symPart)
+    if ccLen > 5
+        float ccYear = str.tonumber(str.substring(symPart, ccLen - 4, ccLen))
+        if not na(ccYear)
+            string ccStem = str.substring(symPart, 0, ccLen - 4)
+            if str.length(ccStem) > 0
+                chartMonth := str.substring(ccStem, str.length(ccStem) - 1, str.length(ccStem)) + str.substring(symPart, ccLen - 2, ccLen)
+
+// 2. Outright contract (MNQZ2026): the symbol names its own month.
+if chartMonth == ""
+    int tkLen = str.length(syminfo.ticker)
+    if tkLen > 5 and not str.endswith(syminfo.ticker, "!")
+        float yrNum = str.tonumber(str.substring(syminfo.ticker, tkLen - 4, tkLen))
+        if not na(yrNum)
+            string stem = str.substring(syminfo.ticker, 0, tkLen - 4)
+            if str.length(stem) > 0
+                chartMonth := str.substring(stem, str.length(stem) - 1, str.length(stem)) + str.substring(syminfo.ticker, tkLen - 2, tkLen)
 
 string wantMonth = contractFix != "" ? contractFix : chartMonth != "" ? chartMonth : dChosen
 [ddChosenPx, ddChosen] = pickMonth(dMap, wantMonth)
