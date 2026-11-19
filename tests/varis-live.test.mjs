@@ -332,11 +332,20 @@ function snapshot(overrides = {}) {
 
 test('buildSnapshot maps the three resilience rows exactly', () => {
   const s = snapshot();
-  assert.deepEqual(plain(s.resRows), [
-    { label: 'SP500', etf: 'SPY', hg: -37.47, mhp: -55.31, hp: -62.46, dd: 0.57, hpPrice: 640, mhpPrice: 645 },
-    { label: 'NQ100', etf: 'QQQ', hg: -20.06, mhp: -63.35, hp: -60.32, dd: null, hpPrice: 512, mhpPrice: 520 },
-    { label: 'RU2K', etf: 'IWM', hg: -37.27, mhp: null, hp: null, dd: null, hpPrice: 240, mhpPrice: 245 },
-  ]);
+  const rows = plain(s.resRows);
+  assert.deepEqual(rows.map((r) => r.label), ['ES', 'NQ', 'RTY']);
+  assert.deepEqual(rows.map((r) => r.etf), ['SPY', 'QQQ', 'IWM']);
+  assert.equal(rows[0].dd, 0.57);
+  assert.equal(rows[0].hg, -37.47);
+  assert.equal(rows[0].mhp, -55.31);
+  assert.ok(Math.abs(rows[0].hpPrice - 6812.25) < 1e-6);
+  assert.ok(Math.abs(rows[0].mhpPrice - 6865.470703125) < 1e-6);
+  assert.equal(rows[1].dd, null);
+  assert.ok(Math.abs(rows[1].hpPrice - 24512.5) < 1e-6);
+  assert.ok(Math.abs(rows[1].mhpPrice - 24895.5078125) < 1e-6);
+  assert.equal(rows[2].hg, -37.27);
+  assert.equal(rows[2].hpPrice, null);
+  assert.equal(rows[2].mhpPrice, null);
 });
 
 test('buildSnapshot fills ARB only where the pane and caps exist', () => {
@@ -403,9 +412,9 @@ test('formatSnapshot renders the panel without leaking a token', () => {
   assert.match(text, /RS LIVE/);
   assert.match(text, /11:47:05 ET/);
   assert.match(text, /RESILIENCE/);
-  assert.match(text, /SP500: DD: 0\.57\s+Res: -37\.47 \| -55\.31\s+HP: 640\.00\s+MHP: 645\.00/);
-  assert.match(text, /NQ100: Res: -20\.06 \| -63\.35\s+HP: 512\.00\s+MHP: 520\.00/);
-  assert.match(text, /RU2K:\s+Res: -37\.27/);
+  assert.match(text, /ES: DD: 0\.57\s+Res: -37\.47 \| -55\.31\s+HP: 6812\.25\s+MHP: 6865\.47/);
+  assert.match(text, /NQ: Res: -20\.06 \| -63\.35\s+HP: 24512\.50\s+MHP: 24895\.51/);
+  assert.match(text, /RTY: Res: -37\.27\s+HP: —\s+MHP: —/);
   assert.match(text, /ARB/);
   assert.match(text, /ES\s+6812\.25/);
   assert.match(text, /POCKETS/);

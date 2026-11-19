@@ -235,22 +235,29 @@
     const hpa = src.hpa || {};
     const now = Number.isFinite(Number(src.now)) ? Number(src.now) : Date.now();
 
-    const level = (etf, key) => numOrNull((hpa[etf] || {})[key]);
+    const level = (etf, key, root) => {
+      const j = hpa[etf] || {};
+      const etfPx = numOrNull(j.Price);
+      const futPx = pickPanePrice(panes, root);
+      const v = numOrNull(j[key]);
+      if (v == null || etfPx == null || etfPx <= 0 || futPx == null) return null;
+      return v * (futPx / etfPx);
+    };
     const resRows = [
       {
-        label: 'SP500', etf: 'SPY',
+        label: 'ES', etf: 'SPY',
         hg: numOrNull(r.srhg), mhp: numOrNull(r.srmhp), hp: numOrNull(r.shp), dd: numOrNull(r.sdd),
-        hpPrice: level('SPY', 'man_HP'), mhpPrice: level('SPY', 'man_MHP'),
+        hpPrice: level('SPY', 'man_HP', 'ES'), mhpPrice: level('SPY', 'man_MHP', 'ES'),
       },
       {
-        label: 'NQ100', etf: 'QQQ',
+        label: 'NQ', etf: 'QQQ',
         hg: numOrNull(r.nrhg), mhp: numOrNull(r.nrmhp), hp: numOrNull(r.nhp), dd: null,
-        hpPrice: level('QQQ', 'man_HP'), mhpPrice: level('QQQ', 'man_MHP'),
+        hpPrice: level('QQQ', 'man_HP', 'NQ'), mhpPrice: level('QQQ', 'man_MHP', 'NQ'),
       },
       {
-        label: 'RU2K', etf: 'IWM',
+        label: 'RTY', etf: 'IWM',
         hg: numOrNull(r.ruhg), mhp: null, hp: null, dd: null,
-        hpPrice: level('IWM', 'man_HP'), mhpPrice: level('IWM', 'man_MHP'),
+        hpPrice: level('IWM', 'man_HP', 'RTY'), mhpPrice: level('IWM', 'man_MHP', 'RTY'),
       },
     ];
 
@@ -334,13 +341,9 @@
     for (const row of src.resRows || []) {
       const parts = [];
       if (row.dd != null) parts.push('DD: ' + fmt(row.dd, 2));
-      if (row.label === 'RU2K') {
-        parts.push('Res: ' + fmt(row.hg, 2));
-      } else {
-        parts.push('Res: ' + fmt(row.hg, 2) + ' | ' + fmt(row.mhp, 2));
-        parts.push('HP: ' + fmt(row.hpPrice, 2));
-        parts.push('MHP: ' + fmt(row.mhpPrice, 2));
-      }
+      parts.push('Res: ' + fmt(row.hg, 2) + (row.mhp != null ? ' | ' + fmt(row.mhp, 2) : ''));
+      parts.push('HP: ' + fmt(row.hpPrice, 2));
+      parts.push('MHP: ' + fmt(row.mhpPrice, 2));
       lines.push(row.label + ': ' + parts.join('  '));
     }
 
