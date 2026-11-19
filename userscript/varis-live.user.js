@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         VARIS live
 // @namespace    varis-bands
-// @version      1.0
-// @description  Live Rocket Scooter resilience, ARB and HP pockets on the TradingView mobile chart
+// @version      1.1
+// @description  Live Rocket Scooter resilience, ARB, HP pockets and Monthly Map zones on the TradingView mobile chart
 // @match        https://rocket.place/*
 // @match        https://www.tradingview.com/*
 // @grant        GM_setValue
@@ -84,6 +84,18 @@
     // On expiry day itself the current month is still the nearest expiry.
     if (exp < todayYmd) exp = thirdFriday(y, mo + 1);
     return exp;
+  }
+
+  function priorSessionYmd(ymd) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(ymd || ''));
+    if (!m) return null;
+    const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+    if (!Number.isFinite(d.getTime())) return null;
+    if (d.toISOString().slice(0, 10) !== ymd) return null;
+    do {
+      d.setUTCDate(d.getUTCDate() - 1);
+    } while (d.getUTCDay() === 0 || d.getUTCDay() === 6);
+    return d.toISOString().slice(0, 10);
   }
 
   function etParts(date) {
@@ -228,6 +240,182 @@
     return Math.max(0, Math.round((n - a) / 1000));
   }
 
+  // ── monthly map (platform nt() zone rule) ─────────────────────────────────
+  // The platform returns an object keyed "0".."17" plus fromCache. Each value
+  // is one expiry: {Mode, currentExp, lines:[{strike, call, put}], spyHp, ...}.
+  // Bull/Bear boxes come from the call/put levels, not from the strike.
+
+  function parseMonthlyMap(raw) {
+    let obj = raw;
+    if (typeof raw === 'string') {
+      try { obj = JSON.parse(raw); } catch (e) { return []; }
+    }
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return [];
+
+    const out = [];
+    for (const key of Object.keys(obj)) {
+      if (key === 'fromCache' || key === 'fromMC' || key === 'error') continue;
+      const v = obj[key];
+      if (!v || typeof v !== 'object') continue;
+      const exp = String(v.currentExp || '');
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(exp)) continue;
+      if (v.success === false || v.error) continue;
+      const mode = v.Mode === 'Monthly' ? 'Monthly'
+        : v.Mode === 'Weekly' ? 'Weekly'
+          : String(v.Mode || '');
+      const lines = (Array.isArray(v.lines) ? v.lines : [])
+        .filter((l) => l && typeof l === 'object')
+        .map((l) => ({
+          strike: numOrNull(l.strike),
+          call: numOrNull(l.call) || 0,
+          put: numOrNull(l.put) || 0,
+        }))
+        .filter((l) => l.strike != null);
+      out.push({
+        key, mode, currentExp: exp, lines, success: true,
+        spyHp: numOrNull(v.spyHp),
+      });
+    }
+    out.sort((a, b) => a.currentExp.localeCompare(b.currentExp) || a.key.localeCompare(b.key));
+    return out;
+  }
+
+  // Exact port of the platform bundle nt(): step = smallest adjacent strike gap
+  // / 5. A call level opens a bull box (call .. call + step); a put level opens
+  // a bear box. A following level on the same side extends the open box, which
+  // is how contiguous strikes become one wide zone instead of many thin ones.
+  function deriveMonthlyZones(lines) {
+    const empty = { bull: [], bear: [], step: 0 };
+    if (!Array.isArray(lines) || !lines.length) return empty;
+    const rows = lines
+      .filter((l) => l && typeof l === 'object')
+      .map((l) => ({
+        strike: Number(l.strike),
+        call: Number(l.call) || 0,
+        put: Number(l.put) || 0,
+      }))
+      .filter((l) => Number.isFinite(l.strike));
+    if (!rows.length) return empty;
+
+    let min = 1e5;
+    if (rows.length < 2) min = 0;
+    for (let i = 1; i < rows.length; i++) {
+      const gap = rows[i].strike - rows[i - 1].strike;
+      if (min > gap) min = gap;
+    }
+    const step = (min > 0 ? min : 0) / 5;
+
+    const bull = [];
+    const bear = [];
+    let inCall = false;
+    let inPut = false;
+    for (const row of rows) {
+      if (inCall || row.call === 0) {
+        if (inCall && row.call !== 0) {
+          bull[bull.length - 1].end = row.call;
+        } else if (inPut || row.put === 0) {
+          if (inPut && row.put !== 0) bear[bear.length - 1].end = row.put;
+        } else {
+          inCall = false;
+          inPut = true;
+          bear.push({ start: row.put, end: row.put + step });
+        }
+      } else {
+        inCall = true;
+        inPut = false;
+        bull.push({ start: row.call, end: row.call + step });
+      }
+    }
+
+    const norm = (z) => ({ lo: Math.min(z.start, z.end), hi: Math.max(z.start, z.end) });
+    return { bull: bull.map(norm), bear: bear.map(norm), step };
+  }
+
+  function pickMonthlyMapEntry(entries, ymd) {
+    const day = /^\d{4}-\d{2}-\d{2}$/.test(String(ymd || '')) ? ymd : null;
+    if (!day) return null;
+    const list = (Array.isArray(entries) ? entries : [])
+      .filter((e) => e && /^\d{4}-\d{2}-\d{2}$/.test(String(e.currentExp || '')))
+      .filter((e) => Array.isArray(e.lines) && e.lines.length);
+    if (!list.length) return null;
+
+    const month = day.slice(0, 7);
+    const inMonth = list.filter((e) => e.currentExp.slice(0, 7) === month);
+    const pool = inMonth.length ? inMonth : list;
+    const monthly = pool.filter((e) => e.mode === 'Monthly');
+    const side = monthly.length ? monthly : pool;
+    if (inMonth.length) {
+      side.sort((a, b) => a.currentExp.localeCompare(b.currentExp));
+      return side[side.length - 1];
+    }
+    const target = Date.parse(day + 'T00:00:00Z');
+    const dist = (e) => Math.abs(Date.parse(e.currentExp + 'T00:00:00Z') - target);
+    side.sort((a, b) => {
+      const d = dist(a) - dist(b);
+      if (d !== 0) return d;
+      if (a.mode === b.mode) return 0;
+      return a.mode === 'Monthly' ? -1 : 1;
+    });
+    return side[0];
+  }
+
+  function scaleMonthlyZones(zones, factor) {
+    if (!zones || !Array.isArray(zones.bull) || !Array.isArray(zones.bear)) return null;
+    const f = Number(factor);
+    if (!Number.isFinite(f) || f <= 0) return null;
+    const scale = (z) => ({ lo: z.lo * f, hi: z.hi * f });
+    return {
+      bull: zones.bull.map(scale),
+      bear: zones.bear.map(scale),
+      step: (Number(zones.step) || 0) * f,
+    };
+  }
+
+  function monthlyMapDraws(input) {
+    const src = input || {};
+    const monthly = src.monthly || {};
+    const hpa = src.hpa || {};
+    const panes = Array.isArray(src.panes) ? src.panes : [];
+    const out = [];
+
+    for (const pane of panes) {
+      if (!pane || pane.index == null) continue;
+      const etf = etfForRoot(pane.root);
+      if (!etf) continue;
+      const pack = monthly[etf];
+      if (!pack || !Array.isArray(pack.entries)) continue;
+      const entry = pickMonthlyMapEntry(pack.entries, src.ymd);
+      if (!entry) continue;
+      const etfPx = numOrNull(hpa[etf] && hpa[etf].Price);
+      const futPx = numOrNull(pane.price);
+      if (etfPx == null || etfPx <= 0 || futPx == null || futPx <= 0) continue;
+      const factor = futPx / etfPx;
+      const scaled = scaleMonthlyZones(deriveMonthlyZones(entry.lines), factor);
+      if (!scaled || (!scaled.bull.length && !scaled.bear.length)) continue;
+      out.push({
+        paneIndex: pane.index,
+        root: pane.root,
+        etf,
+        date: entry.currentExp,
+        mode: entry.mode,
+        factor,
+        bull: scaled.bull,
+        bear: scaled.bear,
+      });
+    }
+    return out;
+  }
+
+  // TradingView mobile returns {index, value:[time,o,h,l,c,v]}; charting library
+  // builds return {time, value:[...]}. Accept both instead of assuming one.
+  function barTime(last) {
+    if (!last || typeof last !== 'object') return null;
+    const raw = last.time != null ? last.time
+      : (Array.isArray(last.value) ? last.value[0] : null);
+    const t = Number(raw);
+    return Number.isFinite(t) && t > 0 ? t : null;
+  }
+
   function buildSnapshot(input) {
     const src = input || {};
     const r = src.res || {};
@@ -301,6 +489,7 @@
       hpaAge: ageSeconds(now, src.hpaAt),
       token: !!src.token,
       ws: src.ws || 'off',
+      mapStatus: src.mapStatus ? String(src.mapStatus) : '',
     };
   }
 
@@ -365,6 +554,7 @@
       }
     }
 
+    if (src.mapStatus) lines.push('MAP  ' + src.mapStatus);
     if (src.delay != null) lines.push(src.delay === true ? 'TV delayed' : `TV delay ${src.delay}`);
     return lines.join('\n');
   }
@@ -379,6 +569,7 @@
     isDelayedSymbol,
     thirdFriday,
     nearestMonthlyExpiry,
+    priorSessionYmd,
     etParts,
     hpaAllowed,
     arbSpeed,
@@ -387,6 +578,12 @@
     classifyMessage,
     pickPanePrice,
     tvDelay,
+    parseMonthlyMap,
+    deriveMonthlyZones,
+    pickMonthlyMapEntry,
+    scaleMonthlyZones,
+    monthlyMapDraws,
+    barTime,
     buildSnapshot,
     formatSnapshot,
   };
@@ -459,6 +656,13 @@
   let hpaBusy = false;
   let panes = [];
   let stopped = false;
+  let monthly = {};
+  let monthlyBusy = false;
+  let monthlyStatus = '';
+  let monthlyKey = '';
+  let monthlyFailKey = '';
+  let monthlyShapes = [];
+  let monthlyDrawBusy = false;
 
   function mountPanel() {
     if (panel && panel.isConnected) return;
@@ -482,6 +686,7 @@
     if (!panel || !panelText) return;
     panelText.textContent = formatSnapshot(buildSnapshot({
       res, panes, hpa, now: Date.now(), lastResAt, hpaAt, token: !!token, ws: wsState,
+      mapStatus: monthlyStatus,
     }));
     panel.style.display = 'block';
   }
@@ -535,7 +740,7 @@
           if (Number.isFinite(n) && n > 0) price = n;
         } catch (e) { /* series not ready */ }
 
-        out.push({ root, alias, price, delay });
+        out.push({ index: i, root, alias, price, delay });
       } catch (e) {
         if (probe && i > 0) break;
       }
@@ -607,8 +812,10 @@
       token = next;
       deadToken = null;
       wsAttempt = 0;
+      monthlyFailKey = '';
       connectWs();
       refreshHpa();
+      refreshMonthly();
     }
   }
 
@@ -620,8 +827,10 @@
       token = next;
       deadToken = null;
       wsAttempt = 0;
+      monthlyFailKey = '';
       connectWs();
       refreshHpa();
+      refreshMonthly();
     });
   }
 
@@ -663,12 +872,215 @@
         hpa = next;
         hpaAt = Date.now();
         paint();
+        scheduleMonthlyDraw();
       }
     } catch (e) {
       // Offline or the platform is between sessions: keep the last walls.
     } finally {
       hpaBusy = false;
     }
+  }
+
+  // ── monthly map fetch and shapes ──────────────────────────────────────────
+
+  const MONTHLY_TIMEOUT_MS = 20_000;
+  const MONTHLY_RETRY_MS = 10 * 60_000;
+  const ZONE_BACK_DAYS = 30;
+  const ZONE_FWD_DAYS = 2;
+  const BULL_COLOR = '#D65E63';
+  const BEAR_COLOR = '#40BA8A';
+
+  function visibleEtfs() {
+    const out = [];
+    for (const pane of panes) {
+      const etf = etfForRoot(pane && pane.root);
+      if (etf && out.indexOf(etf) < 0) out.push(etf);
+    }
+    return out;
+  }
+
+  function monthlyDue(etf, date) {
+    const pack = monthly[etf];
+    if (!pack) return true;
+    if (pack.date !== date) return true;
+    if (Array.isArray(pack.entries) && pack.entries.length) return false;
+    return Date.now() - pack.at > MONTHLY_RETRY_MS;
+  }
+
+  async function fetchMonthlyMap(etf, date) {
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), MONTHLY_TIMEOUT_MS) : null;
+    try {
+      const response = await fetch(API + '/hpa', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          symbol: etf.toLowerCase(), filter: 'auto', mode: 'monthly-map', date,
+        }),
+        signal: controller ? controller.signal : undefined,
+      });
+      if (response.status === 401) {
+        monthly[etf] = { date, at: Date.now(), entries: [] };
+        authFailed();
+        return false;
+      }
+      if (!response.ok) {
+        monthly[etf] = { date, at: Date.now(), entries: [] };
+        monthlyStatus = response.status === 403 ? 'map 403' : 'map ' + response.status;
+        return false;
+      }
+      let json = null;
+      try { json = await response.json(); } catch (e) { json = null; }
+      const entries = parseMonthlyMap(json);
+      monthly[etf] = { date, at: Date.now(), entries };
+      if (!entries.length) monthlyStatus = 'map empty';
+      return true;
+    } catch (e) {
+      monthly[etf] = { date, at: Date.now(), entries: [] };
+      monthlyStatus = e && e.name === 'AbortError' ? 'map slow' : 'map off';
+      return false;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  async function refreshMonthly() {
+    if (monthlyBusy || !token) return;
+    const date = priorSessionYmd(etParts(new Date()).ymd);
+    if (!date) return;
+    const need = visibleEtfs().filter((etf) => monthlyDue(etf, date));
+    if (!need.length) return;
+
+    monthlyBusy = true;
+    try {
+      let loaded = false;
+      for (const etf of need) {
+        if (await fetchMonthlyMap(etf, date)) loaded = true;
+        if (!token) break;
+      }
+      if (loaded) monthlyStatus = '';
+      scheduleMonthlyDraw();
+    } catch (e) {
+      // Keep the live panel and the existing walls on any map failure.
+    } finally {
+      monthlyBusy = false;
+      paint();
+    }
+  }
+
+  function lastBarTime(chart) {
+    try {
+      return barTime(chart.getSeries().data().last());
+    } catch (e) {
+      return null;
+    }
+  }
+
+  async function addShape(chart, points, options) {
+    if (!chart || typeof chart.createMultipointShape !== 'function') return null;
+    try {
+      const id = await Promise.resolve(chart.createMultipointShape(points, options));
+      return id == null ? null : id;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function removeMonthlyShapes() {
+    for (const shape of monthlyShapes) {
+      try { shape.chart.removeEntity(shape.id); } catch (e) { /* chart gone */ }
+    }
+    monthlyShapes = [];
+  }
+
+  async function drawMonthlyMap() {
+    if (monthlyDrawBusy || stopped) return;
+    const A = tvApi();
+    if (!A) return;
+    const date = priorSessionYmd(etParts(new Date()).ymd);
+    const plan = monthlyMapDraws({ monthly, hpa, panes, ymd: date });
+    if (!plan.length) {
+      removeMonthlyShapes();
+      monthlyKey = '';
+      monthlyFailKey = '';
+      return;
+    }
+
+    const signature = date + '|' + plan.map((row) => (
+      `${row.paneIndex}:${row.root}:${row.date}:${row.bull.length}/${row.bear.length}`
+    )).join(',');
+    if ((signature === monthlyKey && monthlyShapes.length) || signature === monthlyFailKey) return;
+
+    monthlyDrawBusy = true;
+    try {
+      removeMonthlyShapes();
+      const created = [];
+      for (const row of plan) {
+        let chart = null;
+        try { chart = A.chart(row.paneIndex); } catch (e) { chart = null; }
+        if (!chart) continue;
+        const t = lastBarTime(chart);
+        if (!t) continue;
+        const from = t - ZONE_BACK_DAYS * 86400;
+        const to = t + ZONE_FWD_DAYS * 86400;
+
+        const sides = [
+          { zones: row.bull, color: BULL_COLOR, label: 'Bull Zone' },
+          { zones: row.bear, color: BEAR_COLOR, label: 'Bear Zone' },
+        ];
+        for (const side of sides) {
+          for (const zone of side.zones) {
+            if (stopped) break;
+            const rect = await addShape(chart, [
+              { time: from, price: zone.lo },
+              { time: to, price: zone.hi },
+            ], {
+              shape: 'rectangle',
+              disableSelection: true,
+              disableSave: true,
+              disableUndo: true,
+              overrides: {
+                backgroundColor: side.color,
+                color: side.color,
+                transparency: 82,
+                linewidth: 1,
+              },
+            });
+            if (rect != null) created.push({ id: rect, chart, paneIndex: row.paneIndex });
+
+            const label = await addShape(chart, [
+              { time: to, price: (zone.lo + zone.hi) / 2 },
+            ], {
+              shape: 'text',
+              text: side.label,
+              disableSelection: true,
+              disableSave: true,
+              disableUndo: true,
+              overrides: { color: side.color, fontsize: 10 },
+            });
+            if (label != null) created.push({ id: label, chart, paneIndex: row.paneIndex });
+          }
+        }
+      }
+
+      if (created.length) {
+        monthlyShapes = created;
+        monthlyKey = signature;
+        monthlyStatus = '';
+      } else {
+        monthlyFailKey = signature;
+        monthlyStatus = 'map n/a';
+      }
+    } catch (e) {
+      monthlyStatus = 'map n/a';
+    } finally {
+      monthlyDrawBusy = false;
+      paint();
+    }
+  }
+
+  function scheduleMonthlyDraw() {
+    drawMonthlyMap().catch(() => { /* never break the live panel */ });
   }
 
   // ── boot ──────────────────────────────────────────────────────────────────
@@ -680,20 +1092,25 @@
     setInterval(() => {
       panes = readPanes(A);
       paint();
+      refreshMonthly();
+      scheduleMonthlyDraw();
     }, PANE_EVERY_MS);
     panes = readPanes(A);
 
     loadToken().then(() => {
       connectWs();
       refreshHpa();
+      refreshMonthly();
     });
 
     setInterval(pickUpToken, TOKEN_WATCH_MS);
     setInterval(refreshHpa, HPA_EVERY_MS);
+    setInterval(refreshMonthly, HPA_EVERY_MS);
     document.addEventListener('visibilitychange', paint);
     window.addEventListener('beforeunload', () => {
       stopped = true;
       clearTimeout(reconnectTimer);
+      removeMonthlyShapes();
       try { if (ws) ws.close(); } catch (e) { /* already closed */ }
     });
   }
