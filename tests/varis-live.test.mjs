@@ -238,6 +238,19 @@ test('pickPanePrice matches an exact root and skips blanks', () => {
   assert.equal(core.pickPanePrice(null, 'ES'), null);
 });
 
+test('pickPanePrice falls back to a micro alias when the full-size pane is absent', () => {
+  assert.equal(core.pickPanePrice([{ root: 'MNQ', alias: 'NQ', price: 24512.5 }], 'NQ'), 24512.5);
+  assert.equal(core.pickPanePrice([{ root: 'MES', alias: 'ES', price: 6812.25 }], 'ES'), 6812.25);
+  assert.equal(core.pickPanePrice([{ root: 'MNQ', alias: 'NQ', price: 0 }], 'NQ'), null);
+});
+
+test('isDelayedSymbol detects the _DL exchange prefix', () => {
+  assert.equal(core.isDelayedSymbol('CME_MINI_DL:NQ1!'), true);
+  assert.equal(core.isDelayedSymbol('CME_MINI:NQ1!'), false);
+  assert.equal(core.isDelayedSymbol('NASDAQ:AAPL'), false);
+  assert.equal(core.isDelayedSymbol(''), false);
+});
+
 test('tvDelay surfaces the first non-zero chart delay', () => {
   assert.equal(core.tvDelay([{ delay: 0 }, { delay: 10 }]), 10);
   assert.equal(core.tvDelay([{ delay: null }, { delay: 0 }]), null);

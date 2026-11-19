@@ -36,6 +36,10 @@
     RTY: 'IWM', M2K: 'IWM',
   };
 
+  // Micros track the same index; their pane price can drive the same ARB and
+  // pocket rows when the full-size contract is not on the layout.
+  const MICRO_ALIAS = { MNQ: 'NQ', MES: 'ES', M2K: 'RTY' };
+
   const INDEX_ROWS = [
     { label: 'SP', root: 'ES', etf: 'SPY', mcap: 'smcap', imcap: 'simcap' },
     { label: 'NQ', root: 'NQ', etf: 'QQQ', mcap: 'nmcap', imcap: 'nimcap' },
@@ -54,6 +58,12 @@
 
   function etfForRoot(root) {
     return ROOT_ETF[root] || null;
+  }
+
+  function isDelayedSymbol(symbol) {
+    // TradingView marks delayed exchange feeds with a _DL suffix, e.g.
+    // CME_MINI_DL:NQ1!. symbolExt().delay is not always populated for these.
+    return /(^|[:_-])DL([:_-]|$)/i.test(String(symbol || ''));
   }
 
   function thirdFriday(year, monthIndex) {
@@ -171,10 +181,22 @@
 
   function pickPanePrice(panes, root) {
     if (!Array.isArray(panes)) return null;
+    const priceOf = (pane) => {
+      const n = Number(pane && pane.price);
+      return Number.isFinite(n) && n > 0 ? n : null;
+    };
+    // Prefer the full-size contract; fall back to its micro alias.
     for (const pane of panes) {
-      if (!pane || pane.root !== root) continue;
-      const n = Number(pane.price);
-      if (Number.isFinite(n) && n > 0) return n;
+      if (pane && pane.root === root) {
+        const n = priceOf(pane);
+        if (n != null) return n;
+      }
+    }
+    for (const pane of panes) {
+      if (pane && pane.alias === root) {
+        const n = priceOf(pane);
+        if (n != null) return n;
+      }
     }
     return null;
   }
@@ -328,9 +350,11 @@
   const core = {
     ETF_ROOTS,
     ROOT_ETF,
+    MICRO_ALIAS,
     INDEX_ROWS,
     rootFromSymbol,
     etfForRoot,
+    isDelayedSymbol,
     thirdFriday,
     nearestMonthlyExpiry,
     etParts,
@@ -471,12 +495,14 @@
         const symbol = typeof chart.symbol === 'function' ? chart.symbol() : '';
         const root = rootFromSymbol(symbol);
         if (!root) continue;
+        const alias = MICRO_ALIAS[root] || null;
 
         let delay = null;
         try {
           const ext = typeof chart.symbolExt === 'function' ? chart.symbolExt() : null;
           if (ext && ext.delay != null) delay = ext.delay;
         } catch (e) { /* not ready */ }
+        if ((delay == null || delay === 0 || delay === '0') && isDelayedSymbol(symbol)) delay = true;
 
         let price = null;
         try {
@@ -487,7 +513,7 @@
           if (Number.isFinite(n) && n > 0) price = n;
         } catch (e) { /* series not ready */ }
 
-        out.push({ root, price, delay });
+        out.push({ root, alias, price, delay });
       } catch (e) {
         if (probe && i > 0) break;
       }
