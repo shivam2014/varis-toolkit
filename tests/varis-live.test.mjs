@@ -487,7 +487,7 @@ test('formatSnapshot renders the panel without leaking a token', () => {
   assert.match(text, /RESILIENCE/);
   assert.match(text, /ES: DD: 0\.57\s+Res: -37\.47 \| -55\.31\s+HP: 6812\.25\s+MHP: 6865\.47/);
   assert.match(text, /NQ: Res: -20\.06 \| -63\.35\s+HP: 24512\.50\s+MHP: 24895\.51/);
-  assert.match(text, /RTY: Res: -37\.27\s+HP: —\s+MHP: —/);
+  assert.match(text, /RTY: Res: -37\.27\s+HP: -\s+MHP: -/);
   assert.match(text, /ARB/);
   assert.match(text, /ES\s+6812\.25/);
   assert.match(text, /POCKETS/);
@@ -507,4 +507,236 @@ test('formatSnapshot keeps a closed socket visible', () => {
   const text = core.formatSnapshot(snapshot({ ws: 'closed', lastResAt: null }));
   assert.match(text, /ws off/);
   assert.match(text, /hpa 34s/);
+});
+
+// ── prior session date ──────────────────────────────────────────────────────
+
+test('priorSessionYmd steps back to the last weekday', () => {
+  assert.equal(core.priorSessionYmd('2026-11-19'), '2026-11-18');
+  assert.equal(core.priorSessionYmd('2026-11-20'), '2026-11-19');
+  assert.equal(core.priorSessionYmd('2026-11-21'), '2026-11-20');
+  assert.equal(core.priorSessionYmd('2026-11-22'), '2026-11-20');
+  assert.equal(core.priorSessionYmd('2026-11-23'), '2026-11-20');
+  assert.equal(core.priorSessionYmd('2026-12-01'), '2026-11-30');
+  assert.equal(core.priorSessionYmd('2026-01-01'), '2025-12-31');
+  assert.equal(core.priorSessionYmd('nope'), null);
+});
+
+// ── monthly map response ────────────────────────────────────────────────────
+
+// Shaped like the /hpa monthly-map response: object keyed "0".."17", one
+// record per expiry, values from the probe (SPY ~737.5, 18 expiries).
+const monthlyLines = [
+  { strike: '718.00', call: 0, put: '718.00' },
+  { strike: '720.00', call: '720.00', put: 0 },
+  { strike: '724.00', call: 0, put: '724.00' },
+  { strike: '725.00', call: '725.00', put: 0 },
+  { strike: '728.00', call: 0, put: '728.00' },
+  { strike: '729.00', call: '729.00', put: 0 },
+  { strike: '730.00', call: 0, put: '730.00' },
+  { strike: '731.00', call: '731.00', put: 0 },
+  { strike: '735.00', call: 0, put: '735.00' },
+  { strike: '736.00', call: '736.00', put: 0 },
+  { strike: '740.00', call: 0, put: '740.00' },
+  { strike: '741.00', call: '741.00', put: 0 },
+];
+
+const monthlyFixture = {
+  0: {
+    Mode: 'Weekly', currentExp: '2026-11-06', spyHp: 737.5, quoteTS: 'Thu 05:21:01 PM',
+    lines: [{ strike: '730.00', call: 730, put: 0 }], success: true,
+  },
+  1: {
+    Mode: 'Monthly', currentExp: '2026-11-20', spyHp: 737.5,
+    lines: monthlyLines, success: true,
+  },
+  2: {
+    Mode: 'Weekly', currentExp: '2026-11-27', spyHp: 737.5,
+    lines: [{ strike: '720.00', call: 0, put: 720 }], success: true,
+  },
+  3: {
+    Mode: 'Monthly', currentExp: '2026-12-18', spyHp: 737.5,
+    lines: [{ strike: '710.00', call: 0, put: 710 }], success: true,
+  },
+  fromCache: false,
+};
+
+const monthlyResponse = JSON.stringify(monthlyFixture);
+
+test('parseMonthlyMap reads the keyed /hpa response and drops metadata keys', () => {
+  const entries = core.parseMonthlyMap(monthlyResponse);
+  assert.equal(entries.length, 4);
+  assert.deepEqual(plain(entries.map((e) => e.currentExp)), [
+    '2026-11-06', '2026-11-20', '2026-11-27', '2026-12-18',
+  ]);
+  assert.deepEqual(plain(entries.map((e) => e.mode)), ['Weekly', 'Monthly', 'Weekly', 'Monthly']);
+  assert.equal(entries[1].lines.length, monthlyLines.length);
+  assert.equal(entries[1].lines[0].put, 718);
+  assert.equal(entries[1].lines[1].call, 720);
+  assert.equal(entries[1].success, true);
+});
+
+test('parseMonthlyMap leaves a panel-safe empty list for garbage or failures', () => {
+  assert.deepEqual(plain(core.parseMonthlyMap(null)), []);
+  assert.deepEqual(plain(core.parseMonthlyMap('')), []);
+  assert.deepEqual(plain(core.parseMonthlyMap('not json')), []);
+  assert.deepEqual(plain(core.parseMonthlyMap({ error: 'Forbidden' })), []);
+  assert.deepEqual(plain(core.parseMonthlyMap({ fromCache: false })), []);
+  const noExp = core.parseMonthlyMap({ 0: { Mode: 'Weekly', lines: monthlyLines } });
+  assert.deepEqual(plain(noExp), []);
+  const failed = core.parseMonthlyMap({ 0: { Mode: 'Weekly', currentExp: '2026-11-06', success: false, lines: monthlyLines } });
+  assert.deepEqual(plain(failed), []);
+});
+
+// ── monthly map zones (platform nt() rule) ──────────────────────────────────
+
+test('deriveMonthlyZones reproduces the platform Bull/Bear pairs', () => {
+  const zones = core.deriveMonthlyZones(monthlyLines);
+  assert.deepEqual(plain(zones.bull.map((z) => z.lo)), [720, 725, 729, 731, 736, 741]);
+  assert.deepEqual(plain(zones.bear.map((z) => z.lo)), [718, 724, 728, 730, 735, 740]);
+  // Minimum adjacent strike gap is 1.00, so the platform box is 0.20 tall.
+  assert.ok(Math.abs(zones.step - 0.2) < 1e-12);
+  for (const z of zones.bull) assert.ok(Math.abs(z.hi - z.lo - 0.2) < 1e-9);
+  for (const z of zones.bear) assert.ok(Math.abs(z.hi - z.lo - 0.2) < 1e-9);
+});
+
+test('deriveMonthlyZones uses the call/put level, never the strike', () => {
+  const zones = core.deriveMonthlyZones([
+    { strike: '740.00', call: 0, put: '740.00' },
+    { strike: '741.00', call: '742.00', put: 0 },
+  ]);
+  assert.deepEqual(plain(zones.bull), [{ lo: 742, hi: 742.2 }]);
+  assert.deepEqual(plain(zones.bear), [{ lo: 740, hi: 740.2 }]);
+});
+
+test('deriveMonthlyZones joins a consecutive run of call levels', () => {
+  const zones = core.deriveMonthlyZones([
+    { strike: '100.00', call: '100.00', put: 0 },
+    { strike: '101.00', call: '101.00', put: 0 },
+    { strike: '105.00', call: '105.00', put: 0 },
+  ]);
+  // The platform extends the open box to the next call level, even across a gap.
+  assert.deepEqual(plain(zones.bull), [{ lo: 100, hi: 105 }]);
+  assert.deepEqual(plain(zones.bear), []);
+});
+
+test('deriveMonthlyZones joins a contiguous run of put levels', () => {
+  const zones = core.deriveMonthlyZones([
+    { strike: '740.00', call: 0, put: '740.00' },
+    { strike: '739.00', call: 0, put: '739.00' },
+  ]);
+  assert.deepEqual(plain(zones.bear), [{ lo: 739, hi: 740 }]);
+  assert.deepEqual(plain(zones.bull), []);
+});
+
+test('deriveMonthlyZones handles an empty book and ignores empty walls', () => {
+  assert.deepEqual(plain(core.deriveMonthlyZones([])), { bull: [], bear: [], step: 0 });
+  assert.deepEqual(plain(core.deriveMonthlyZones(null)), { bull: [], bear: [], step: 0 });
+  const zones = core.deriveMonthlyZones([
+    { strike: '100.00', call: 0, put: 0 },
+    { strike: '101.00', call: 0, put: 101 },
+    { strike: '105.00', call: 105, put: 0 },
+  ]);
+  assert.deepEqual(plain(zones.bear), [{ lo: 101, hi: 101.2 }]);
+  assert.deepEqual(plain(zones.bull), [{ lo: 105, hi: 105.2 }]);
+});
+
+// ── monthly map entry and scaling ───────────────────────────────────────────
+
+test('pickMonthlyMapEntry prefers the Monthly expiry in the visible month', () => {
+  const entries = core.parseMonthlyMap(monthlyResponse);
+  const nov = core.pickMonthlyMapEntry(entries, '2026-11-19');
+  assert.equal(nov.currentExp, '2026-11-20');
+  assert.equal(nov.mode, 'Monthly');
+  const dec = core.pickMonthlyMapEntry(entries, '2026-12-05');
+  assert.equal(dec.currentExp, '2026-12-18');
+});
+
+test('pickMonthlyMapEntry does not prefer an expiry that already passed', () => {
+  const entries = core.parseMonthlyMap(monthlyResponse);
+  const afterMonthly = core.pickMonthlyMapEntry(entries, '2026-11-25');
+  assert.equal(afterMonthly.currentExp, '2026-11-27');
+  assert.equal(afterMonthly.mode, 'Weekly');
+});
+
+test('pickMonthlyMapEntry falls back to the nearest available expiry', () => {
+  const entries = core.parseMonthlyMap(monthlyResponse);
+  const onlyWeekly = core.pickMonthlyMapEntry(entries.slice(0, 1), '2026-11-19');
+  assert.equal(onlyWeekly.currentExp, '2026-11-06');
+  const later = core.pickMonthlyMapEntry(entries, '2027-01-15');
+  assert.equal(later.currentExp, '2026-12-18');
+  assert.equal(core.pickMonthlyMapEntry([], '2026-11-19'), null);
+  assert.equal(core.pickMonthlyMapEntry(entries, 'bad-date'), null);
+});
+
+test('scaleMonthlyZones multiplies both bounds and rejects a bad factor', () => {
+  const zones = core.deriveMonthlyZones(monthlyLines);
+  const scaled = core.scaleMonthlyZones(zones, 2);
+  assert.deepEqual(plain(scaled.bull.map((z) => z.lo)), [1440, 1450, 1458, 1462, 1472, 1482]);
+  assert.equal(scaled.bear[0].hi, 1436.4);
+  assert.equal(core.scaleMonthlyZones(zones, 0), null);
+  assert.equal(core.scaleMonthlyZones(zones, NaN), null);
+});
+
+test('monthlyMapDraws maps panes to ETFs and scales into futures prices', () => {
+  const monthly = {
+    SPY: { date: '2026-11-19', entries: core.parseMonthlyMap(monthlyResponse) },
+  };
+  const hpa = { SPY: { Price: 737.5 } };
+  const draws = core.monthlyMapDraws({
+    monthly,
+    hpa,
+    ymd: '2026-11-19',
+    panes: [
+      { index: 0, root: 'ES', price: 7188 },
+      { index: 1, root: 'NQ', price: 24500 },
+      { index: 2, root: 'ES', price: null },
+    ],
+  });
+  assert.equal(draws.length, 1);
+  assert.equal(draws[0].paneIndex, 0);
+  assert.equal(draws[0].etf, 'SPY');
+  assert.equal(draws[0].date, '2026-11-20');
+  const factor = 7188 / 737.5;
+  assert.ok(Math.abs(draws[0].factor - factor) < 1e-12);
+  assert.ok(Math.abs(draws[0].bull[0].lo - 720 * factor) < 1e-9);
+  assert.equal(draws[0].bear.length, 6);
+});
+
+test('monthlyMapDraws uses the micro alias and skips missing inputs', () => {
+  const monthly = {
+    QQQ: { date: '2026-11-19', entries: core.parseMonthlyMap(monthlyResponse) },
+  };
+  const draws = core.monthlyMapDraws({
+    monthly,
+    hpa: { QQQ: { Price: 600 } },
+    ymd: '2026-11-19',
+    panes: [{ index: 3, root: 'MNQ', alias: 'NQ', price: 24500 }],
+  });
+  assert.equal(draws.length, 1);
+  assert.equal(draws[0].etf, 'QQQ');
+  assert.ok(Math.abs(draws[0].factor - 24500 / 600) < 1e-12);
+  assert.deepEqual(plain(core.monthlyMapDraws({
+    monthly, hpa: {}, ymd: '2026-11-19',
+    panes: [{ index: 3, root: 'MNQ', price: 24500 }],
+  })), []);
+  assert.deepEqual(plain(core.monthlyMapDraws({
+    monthly, hpa: { QQQ: { Price: 600 } }, ymd: '2026-11-19', panes: [],
+  })), []);
+});
+
+test('barTime reads both mobile and charting-library last-bar shapes', () => {
+  assert.equal(core.barTime({ index: 299, value: [1795042800, 7340, 7440, 7183, 7188, 2427497] }), 1795042800);
+  assert.equal(core.barTime({ time: 1795042800, value: [1795042800, 1, 2, 0, 1, 5] }), 1795042800);
+  assert.equal(core.barTime({ time: '1795042800' }), 1795042800);
+  assert.equal(core.barTime({ value: [] }), null);
+  assert.equal(core.barTime(null), null);
+});
+
+test('formatSnapshot shows a short monthly-map status without disturbing the panel', () => {
+  const text = core.formatSnapshot(snapshot({ mapStatus: 'map 403' }));
+  assert.match(text, /^MAP\s+map 403$/m);
+  assert.match(text, /RESILIENCE/);
+  assert.match(text, /POCKETS/);
+  assert.doesNotMatch(core.formatSnapshot(snapshot()), /^MAP/m);
 });
