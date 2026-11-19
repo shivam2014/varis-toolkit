@@ -254,6 +254,50 @@ test('buildSnapshot prefers the VARIS block over pane scaling', () => {
   assert.equal(s.resRows[2].hpPrice, null);
 });
 
+test('sessionDate rolls to the prior weekday before the 17:30 publication', () => {
+  assert.equal(core.sessionDate(new Date('2026-11-19T21:23:00Z')), '2026-11-18');
+  assert.equal(core.sessionDate(new Date('2026-11-19T22:40:00Z')), '2026-11-19');
+  assert.equal(core.sessionDate(new Date('2026-11-23T14:00:00Z')), '2026-11-20');
+});
+
+test('parseRisk keeps the front-month close for the index roots', () => {
+  const dd = [
+    { exchangeSymbol: 'ES', closePrice: { Z26: 7340.25, H27: 7417.75 } },
+    { symbol: 'NQ', closePrice: { Z26: 26500, H27: 26700 } },
+    { exchangeSymbol: 'GC', closePrice: { Z26: 4000 } },
+    { exchangeSymbol: 'RTY', closePrice: { Z26: 2700 } },
+  ];
+  const parsed = core.parseRisk(dd);
+  assert.deepEqual(plain(parsed), {
+    ES: { close: 7340.25, month: 'Z26' },
+    NQ: { close: 26500, month: 'Z26' },
+    RTY: { close: 2700, month: 'Z26' },
+  });
+  assert.equal(Object.keys(core.parseRisk(null)).length, 0);
+});
+
+test('buildSnapshot uses /ddbands close when the block has zeroes and no pane exists', () => {
+  const s = core.buildSnapshot({
+    res,
+    panes: [],
+    hpa,
+    risk: { ES: { close: 7340.25 }, NQ: { close: 26500 }, RTY: { close: 2700 } },
+    now,
+    token: true,
+    ws: 'open',
+  });
+  const esHp = 640 * (7340.25 / 630);
+  const esMhp = 645 * (7340.25 / 630);
+  const nqHp = 512 * (26500 / 500);
+  const nqMhp = 520 * (26500 / 500);
+  const rtyHp = 240 * (2700 / 235);
+  assert.ok(Math.abs(s.resRows[0].hpPrice - esHp) < 1e-9);
+  assert.ok(Math.abs(s.resRows[0].mhpPrice - esMhp) < 1e-9);
+  assert.ok(Math.abs(s.resRows[1].hpPrice - nqHp) < 1e-9);
+  assert.ok(Math.abs(s.resRows[1].mhpPrice - nqMhp) < 1e-9);
+  assert.ok(Math.abs(s.resRows[2].hpPrice - rtyHp) < 1e-9);
+});
+
 test('pickPanePrice matches an exact root and skips blanks', () => {
   const panes = [
     { root: 'MES', price: 6799, delay: 0 },
@@ -335,9 +379,9 @@ const hpaWalls = {
 };
 
 const hpa = {
-  SPY: { Price: 640, man_HP: 640, man_MHP: 645, man_HP_walls: hpaWalls.SPY },
-  QQQ: { Price: 512, man_HP: 512, man_MHP: 520, man_HP_walls: hpaWalls.QQQ },
-  IWM: { Price: 240, man_HP: 240, man_MHP: 245, man_HP_walls: hpaWalls.IWM },
+  SPY: { Price: 640, PrevDayClose: 630, man_HP: 640, man_MHP: 645, man_HP_walls: hpaWalls.SPY },
+  QQQ: { Price: 512, PrevDayClose: 500, man_HP: 512, man_MHP: 520, man_HP_walls: hpaWalls.QQQ },
+  IWM: { Price: 240, PrevDayClose: 235, man_HP: 240, man_MHP: 245, man_HP_walls: hpaWalls.IWM },
 };
 
 const now = Date.parse('2026-11-19T16:47:05Z');

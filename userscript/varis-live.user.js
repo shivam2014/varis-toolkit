@@ -105,6 +105,15 @@
     return mins < 8 * 60 || mins >= 9 * 60 + 30;
   }
 
+  // ddbands is the *prior completed* session until the 17:30 ET publication.
+  function sessionDate(date) {
+    const et = etParts(date || new Date());
+    const d = new Date(et.ymd + 'T00:00:00Z');
+    if (et.mins < 17 * 60 + 35) d.setUTCDate(d.getUTCDate() - 1);
+    while (d.getUTCDay() === 0 || d.getUTCDay() === 6) d.setUTCDate(d.getUTCDate() - 1);
+    return d.toISOString().slice(0, 10);
+  }
+
   function arbSpeed(mcap, imcap, futuresPrice) {
     const a = Number(mcap);
     const b = Number(imcap);
@@ -242,6 +251,23 @@
     return out;
   }
 
+  // Front-month close from /ddbands. HP/MHP are static for the session, so the
+  // platform's futuresClose / ETF PrevDayClose ratio is the right conversion.
+  function parseRisk(records) {
+    const out = {};
+    if (!Array.isArray(records)) return out;
+    for (const rec of records) {
+      if (!rec) continue;
+      const root = String(rec.exchangeSymbol || rec.symbol || '').trim().toUpperCase();
+      if (!ROOT_ETF[root]) continue;
+      const close = rec.closePrice || {};
+      const month = Object.keys(close)[0];
+      const value = numOrNull(close[month]);
+      if (value != null && value > 0) out[root] = { close: value, month };
+    }
+    return out;
+  }
+
   function ageSeconds(now, at) {
     if (now == null || at == null || at === '') return null;
     const n = Number(now);
@@ -258,6 +284,7 @@
     const now = Number.isFinite(Number(src.now)) ? Number(src.now) : Date.now();
 
     const block = src.varis || {};
+    const risk = src.risk || {};
     const blockLevel = (root, key) => {
       const b = block[root];
       const n = b && b[key];
@@ -269,9 +296,14 @@
       const fromBlock = blockLevel(root, key === 'man_HP' ? 'hp' : 'mhp');
       if (fromBlock != null) return fromBlock;
       const j = hpa[etf] || {};
+      const v = numOrNull(j[key]);
+      // /ddbands + /hpa PrevDayClose is the platform's own conversion and works
+      // even when the block has 0 and the pane for this root is absent.
+      const r = risk[root];
+      const prev = numOrNull(j.PrevDayClose);
+      if (v != null && r && r.close > 0 && prev > 0) return v * (r.close / prev);
       const etfPx = numOrNull(j.Price);
       const futPx = pickPanePrice(panes, root);
-      const v = numOrNull(j[key]);
       if (v == null || etfPx == null || etfPx <= 0 || futPx == null) return null;
       return v * (futPx / etfPx);
     };
@@ -413,10 +445,12 @@
     nearestMonthlyExpiry,
     etParts,
     hpaAllowed,
+    sessionDate,
     arbSpeed,
     findPocket,
     pocketStats,
     parseVarisBlock,
+    parseRisk,
     classifyMessage,
     pickPanePrice,
     tvDelay,
@@ -490,6 +524,8 @@
   let hpa = {};
   let hpaAt = null;
   let hpaBusy = false;
+  let risk = {};
+  let riskBusy = false;
   let panes = [];
   let varis = null;
   let varisBusy = false;
@@ -516,7 +552,7 @@
   function paint() {
     if (!panel || !panelText) return;
     panelText.textContent = formatSnapshot(buildSnapshot({
-      res, panes, hpa, varis, now: Date.now(), lastResAt, hpaAt, token: !!token, ws: wsState,
+      res, panes, hpa, varis, risk, now: Date.now(), lastResAt, hpaAt, token: !!token, ws: wsState,
     }));
     panel.style.display = 'block';
   }
@@ -686,6 +722,7 @@
       wsAttempt = 0;
       connectWs();
       refreshHpa();
+      refreshRisk();
     }
   }
 
@@ -699,6 +736,7 @@
       wsAttempt = 0;
       connectWs();
       refreshHpa();
+      refreshRisk();
     });
   }
 
@@ -750,6 +788,30 @@
 
   // ── boot ──────────────────────────────────────────────────────────────────
 
+  async function refreshRisk() {
+    if (riskBusy || !token) return;
+    riskBusy = true;
+    try {
+      const date = sessionDate();
+      const response = await fetch(API + '/ddbands/' + date + '?tickerList=ES,NQ,RTY', {
+        headers: { Authorization: 'Bearer ' + token },
+      });
+      if (response.status === 401 || response.status === 403) { authFailed(); return; }
+      if (!response.ok) return;
+      let json = null;
+      try { json = await response.json(); } catch (e) { json = null; }
+      const next = parseRisk(json);
+      if (Object.keys(next).length) {
+        risk = next;
+        paint();
+      }
+    } catch (e) {
+      // Keep the last contract closes.
+    } finally {
+      riskBusy = false;
+    }
+  }
+
   function start(A) {
     mountPanel();
     paint();
@@ -766,10 +828,12 @@
     loadToken().then(() => {
       connectWs();
       refreshHpa();
+      refreshRisk();
     });
 
     setInterval(pickUpToken, TOKEN_WATCH_MS);
     setInterval(refreshHpa, HPA_EVERY_MS);
+    setInterval(refreshRisk, 300000);
     document.addEventListener('visibilitychange', paint);
     window.addEventListener('beforeunload', () => {
       stopped = true;
