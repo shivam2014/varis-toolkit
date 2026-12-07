@@ -1,18 +1,52 @@
 # VARIS Toolkit
 
 <p align="center">
-  <img src="./assets/readme/hero.svg" width="100%" alt="VARIS Toolkit: Rocket Scooter risk levels flow into the TradingView indicator in one tap, across every pane.">
+  <img src="./assets/readme/hero.svg" width="100%" alt="VARIS Toolkit: Rocket Scooter risk levels on a dark TradingView chart, with the level gutter, grey zones and a live HG, MHP, HP, DD and ARB strip.">
 </p>
 
 > **Personal tooling.** Built for one account on rocket.place, used under that account's own subscription. Not for redistribution, and not affiliated with Rocket Scooter or TradingView.
 
-Pulls Rocket Scooter's futures risk levels and writes them into the **VARIS Bands** TradingView indicator (Pine Script v6). One tap on the phone, every pane updated, layout saved. No clipboard, no Pine editor, no laptop.
+Rocket Scooter publishes futures risk levels. This repo carries them onto a TradingView chart: a puller that turns the platform's payload into one data block, a Pine indicator that draws it, and a live popup that watches resilience and ARB over the socket.
 
-## What it does
+## What lands on the chart
 
-- **Fetches** `ddbands` (RI, DD), `dyn-hp` (17:30 estimate) and `hpa` (09:30 options book) for the current session.
-- **Picks the contract month** the chart is actually trading — `Z26`, not the expired `X26` the platform lists first.
-- **Writes** the 12-field block into the indicator's *Data override* in every pane, then saves the layout.
+| Level | What it is |
+|---|---|
+| DD band | previous close ± RI, drawn as a pair |
+| Dyn HP / Dyn MHP | the 17:30 estimated-open model, weekly and monthly |
+| HP / MHP | the 09:30 values, once the open exists |
+| HG | half gap between the previous close and today's open |
+| ETF open / close | the index row the futures are scaled from |
+| Bull / Bear zones | the liquidity map, drawn as grey bands and named |
+| LP / IP | pocket brackets between adjacent zones, with a tag |
+
+Every level keeps its line. Names sit in one column at the right, one per level, pushed apart when two would collide, with no box behind the text.
+
+## Daily use
+
+```bash
+cd ~/varis-ri && node ri.mjs
+```
+
+One command. It refreshes the charting token from the macOS Keychain when it has expired, pulls `ddbands`, `dyn-hp` and `hpa`, reads the liquidity map off the socket, patches the Pine files and puts the block on the clipboard.
+
+```
+charting token refreshed
+liqmap 9/9 ETFs
+zones 9/9 ETFs
+```
+
+Without a valid token the liquidity step falls back to the monthly map and reports `zones 5/9`. That is the signal to open rocket.place once and let the token mint again.
+
+## The live popup
+
+`extension/rs-popup` is a Chromium extension for Chrome, Edge or Brave. It logs in once, holds the socket open and shows what the chart cannot stream: resilience, ARB, DD, and the level trio per index.
+
+- **NQ / SP / RU** tabs, each with HG, MHP, HP, DD and ARB in points.
+- A time axis in ET, wheel to zoom, drag to pan, double-click to fit.
+- The captured session survives a popup close.
+
+It records only while it is open. The socket sends live points, not history, so a session started at noon has nothing from 09:30.
 
 ## The constraint that shapes everything
 
@@ -25,56 +59,33 @@ Pine Script cannot make HTTP requests, and TradingView has no public API for set
 | Desktop logged-in web | no — `TradingViewApi` is not exposed there |
 | Android app | no — native views, nothing to inject |
 
-So the pipeline runs where the API exists: the mobile web chart. Everything else is a fallback.
-
-## Daily use
-
-**Phone (normal path)** — Quetta with Violentmonkey:
-
-1. Open the TradingView chart (layout **T**)
-2. Tap the red **VARIS** pill → **Apply**
-3. Read `26 symbols · 2026-11-13 · p1: 2121 · p2: 2121 · saved`
-
-Every ~4 days the panel says `login expired — open rocket.place once`. Open it, tap **⧉ VARIS**, and Apply works again.
-
-**Desktop — double-click the launcher** (macOS `start.command`, Windows `start.bat`, Linux `start.sh`):
-
-1. It installs dependencies on first run, pulls the levels, and copies the block.
-2. It opens TradingView.
-3. Paste: indicator gear → **Inputs** → *Data override* → paste → tick *Use data override* → OK.
-
-First run asks you to log in once — the launcher opens the browser for it and carries on afterwards. No terminal, no server.
-
-**Desktop — command line**, if you prefer:
-
-```bash
-node scripts/ri.mjs          # pull + patch the Pine file + copy the block
-node scripts/ri.mjs --contracts   # show which month each root resolved to
-```
+So the write path runs where the API exists: the mobile web chart. Everything else is a paste.
 
 ## The contract month is the whole game
 
 <p align="center">
-  <img src="./assets/readme/contract-month.svg" width="100%" alt="Gold's November contract X26 and December contract Z26: only Z26 produces the levels the live chart trades.">
+  <img src="./assets/readme/contract-month.svg" width="100%" alt="Gold's November contract X26 is already in delivery and returns no live quotes; the December contract Z26 is the one the chart trades.">
 </p>
 
 The platform's payload lists `X26, Z26, F27, …` and takes the first key. For gold and silver that first key is a contract already in delivery. The puller chooses by expiry instead, and the chart re-checks by picking the quoted close nearest its own price — a dated symbol (`MGCZ2026`) matches its month exactly.
 
 ## How the pieces fit
 
-```text
-rocket.place  ──►  block  ──►  TradingView
-   /ddbands          ROOT=ri/ddU/ddL/…/Z26:3881.7|…
-   /dyn-hp           one entry per root
-   /hpa              + month map in field 12
-```
+<p align="center">
+  <img src="./assets/readme/flow.svg" width="100%" alt="rocket.place feeds ri.mjs, which builds one block and writes the chart override; the same socket feeds the RS Live popup.">
+</p>
 
-- `scripts/ri.mjs` — desktop puller. Contract calendar, HP/MHP scaling, patches the Pine file, clipboard.
-- `scripts/live.mjs` — live resilience + ARB + liquidity pockets without a CQG connection. Feed it your ES/NQ quotes.
-- `start.command` / `start.bat` / `start.sh` — double-click launchers for Mac, Windows and Linux.
-- `userscript/varis-one-tap.user.js` — one script, two origins. On rocket.place it stores the login token; on TradingView it fetches, writes every pane, saves.
-- `pine/varis_bands.pine` — the indicator: session VWAP, RI ladder in RI units, DD, Dyn HP/MHP, 09:30 HP/MHP, HG.
-- `docs/API.md` — endpoint notes, including the `/hpa` expiry trap that silently returns `Not Supported`.
+| Path | Job |
+|---|---|
+| `scripts/ri.mjs` | desktop puller: contract calendar, HP/MHP scaling, Pine patch, clipboard |
+| `scripts/liq.mjs` | socket client for the liquidity map |
+| `scripts/live.mjs` | live resilience, ARB and pockets without a CQG connection |
+| `extension/rs-popup` | the live popup: socket, chart, NQ/SP/RU tabs |
+| `userscript/varis-both.user.js` | phone path: one tap on the mobile web chart |
+| `pine/varis_bands_vela.pine` | the indicator used on Vela |
+| `pine/varis_bands.pine` | the plain build, without the Vela-only pieces |
+| `docs/API.md` | endpoint notes, including the `/hpa` expiry trap |
+| `docs/design-notes.md` | why the pipeline is shaped this way |
 
 ## Setup, once
 
@@ -84,31 +95,34 @@ npm install
 node scripts/ri.mjs --login     # visible browser, log in to rocket.place once
 ```
 
-1. Install `userscript/varis-one-tap.user.js` in Violentmonkey (Quetta on Android, any Chromium on desktop).
-2. Paste `pine/varis_bands.pine` into the TradingView Pine editor and save.
-3. On each pane that should receive data, add **Varis Bands + RS levels**, then tap **Apply** once.
+1. Load `extension/rs-popup` unpacked in Chrome, then sign in from the popup.
+2. Paste `pine/varis_bands_vela.pine` into the TradingView Pine editor and save.
+3. On the mobile web chart, add the indicator to each pane and tap **Apply** once. On desktop, paste the block into *Data override* instead.
 
 ## Gotchas worth knowing
 
 | Symptom | Cause |
 |---|---|
-| `login expired` | RS token lives ~4 days; open rocket.place once |
+| `zones 5/9` | the charting token expired; open rocket.place once |
+| `login expired` | the RS token lives about four days |
 | `p2: none` | that pane has no VARIS study |
-| No levels on QQQ/SPY | ETFs draw nothing — the ladder is futures-only |
+| No levels on QQQ/SPY | the ladder is futures-only |
 | No Dyn HP/MHP on gold | GLD was missing from that day's `dyn-hp` publication |
-| HP/MHP absent | *Minimal mode* used to gate them; current script shows them |
+| Zone edges off screen | the zone is wider than the visible range; the grey band still shows |
+| Labels overlap another script | other indicators write in the same right-edge band |
 
 ## Security
 
 No credentials in this repository.
 
-- The Rocket Scooter session lives in `profile/`, a local Chromium profile — git-ignored, never committed.
+- The charting password lives in the macOS Keychain, under the item `rs-charting`. `ri.mjs` mints a token from it and keeps the token in `.charting-token`, which is ignored.
+- The browser profile under `scripts/profile-tv/` holds live session cookies and is ignored. It is not part of the repo.
 - The userscript keeps the RS token in Violentmonkey's storage on the device and sends it only to `rocketscooter.com`.
 - `ri-data.txt`, `ri-history/` and `dist/` are ignored: derived data, not source.
 
 ## Status
 
-Verified end to end on a live account: pull → block with `Z26` → both panes → `saved`, with HP `28270.5` on NQ. The desktop apply is manual by design; the desktop build has no chart API.
+Verified end to end on a live account: pull, block with `Z26`, two panes in step, HP `28270.5` on NQ. The Vela paste is manual by design; the hosted chart has no API.
 
 ## License
 

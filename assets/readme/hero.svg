@@ -1,49 +1,55 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="360" viewBox="0 0 1200 360" role="img" aria-labelledby="t d">
-  <title id="t">VARIS Toolkit</title>
-  <desc id="d">Rocket Scooter risk levels flow into a TradingView Pine indicator in one tap, across every pane.</desc>
-
-  <rect width="1200" height="360" rx="24" fill="#0B0E12"/>
-  <rect x="0.5" y="0.5" width="1199" height="359" rx="23.5" fill="none" stroke="#1C2331"/>
-
-  <g id="title-block" transform="translate(56 0)">
-    <text x="0" y="86" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="18" letter-spacing="2.4" fill="#8B95A7">ROCKET SCOOTER → TRADINGVIEW</text>
-
-    <text x="0" y="156" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="64" font-weight="700" fill="#F2F4F7">VARIS Toolkit</text>
-
-    <text x="0" y="212" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="26" fill="#C3CBD8">The risk levels land in every pane,</text>
-    <text x="0" y="246" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="26" fill="#C3CBD8">not in a clipboard.</text>
-
-    <g id="tap-pill" transform="translate(0 286)">
-      <rect width="150" height="42" rx="21" fill="#121722" stroke="#232B3A"/>
-      <circle cx="26" cy="21" r="6" fill="#C62828"/>
-      <text x="44" y="28" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="18" fill="#E6EAF1">one tap</text>
-    </g>
-  </g>
-
-  <g id="pipeline" transform="translate(700 0)">
-    <text x="0" y="64" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="16" letter-spacing="2" fill="#6F7A8C">TODAY'S RUN</text>
-
-    <line x1="12" y1="118" x2="12" y2="292" stroke="#232B3A" stroke-width="2"/>
-
-    <g id="node-source">
-      <rect x="36" y="80" width="408" height="70" rx="12" fill="#121722" stroke="#232B3A"/>
-      <circle cx="12" cy="115" r="5" fill="#3B4557"/>
-      <text x="60" y="110" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="24" font-weight="600" fill="#F2F4F7">rocket.place</text>
-      <text x="60" y="136" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="18" fill="#8B95A7">ddbands · dyn-hp · hpa</text>
-    </g>
-
-    <g id="node-block">
-      <rect x="36" y="170" width="408" height="70" rx="12" fill="#121722" stroke="#232B3A"/>
-      <circle cx="12" cy="205" r="5" fill="#3B4557"/>
-      <text x="60" y="200" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="24" font-weight="600" fill="#F2F4F7">12-field block</text>
-      <text x="60" y="226" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="18" fill="#8B95A7">NQ=288.75/…/Z26:28401.5</text>
-    </g>
-
-    <g id="node-chart">
-      <rect x="36" y="260" width="408" height="70" rx="12" fill="#121722" stroke="#2E3A4E"/>
-      <circle cx="12" cy="295" r="6" fill="#C62828"/>
-      <text x="60" y="290" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="24" font-weight="600" fill="#F2F4F7">TradingView</text>
-      <text x="60" y="316" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="18" fill="#8B95A7">p1: 2121 · p2: 2121 · saved</text>
-    </g>
-  </g>
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="420" viewBox="0 0 1200 420" role="img" aria-labelledby="ht hd">
+<title id="ht">VARIS Toolkit</title>
+<desc id="hd">Rocket Scooter risk levels carried into the VARIS TradingView indicator, with a live popup for resilience and ARB.</desc>
+<rect width="1200" height="420" rx="26" fill="#0B0E12"/>
+<rect x="0.5" y="0.5" width="1199" height="419" rx="25.5" fill="none" stroke="#1B2330"/>
+<text x="64" y="98" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="18" letter-spacing="3" fill="#8B95A7">ROCKET.PLACE  →  TRADINGVIEW</text>
+<text x="62" y="176" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="62" font-weight="700" fill="#E7ECF3">VARIS Toolkit</text>
+<text x="64" y="222" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="24" fill="#C6D0DF">Risk levels from Rocket Scooter, on the chart.</text>
+<text x="64" y="256" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="24" fill="#8B95A7">One command a day keeps every pane in step.</text>
+<g font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="18" fill="#8B95A7">
+<text x="64" y="330">9 levels</text>
+<text x="176" y="330">grey zones</text>
+<text x="306" y="330">pocket brackets</text>
+<text x="480" y="330">live popup</text>
+</g>
+<circle cx="150" cy="324" r="2.5" fill="#1B2330"/>
+<circle cx="282" cy="324" r="2.5" fill="#1B2330"/>
+<circle cx="456" cy="324" r="2.5" fill="#1B2330"/>
+<rect x="608" y="56" width="536" height="308" rx="14" fill="#0F141B" stroke="#1B2330"/>
+<text x="632" y="88" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="16" letter-spacing="1.5" fill="#5D6878">NQ1!  ·  VARIS BANDS</text>
+<rect x="632" y="158.4" width="372" height="66.4" fill="#78909C" opacity="0.10"/>
+<line x1="672" y1="203.0" x2="672" y2="243.0" stroke="#2FA36B" stroke-width="1.6" opacity="0.75"/>
+<rect x="668" y="210.0" width="8" height="26" fill="#2FA36B" opacity="0.75"/>
+<line x1="690" y1="204.0" x2="690" y2="236.0" stroke="#2FA36B" stroke-width="1.6" opacity="0.75"/>
+<rect x="686" y="211.0" width="8" height="18" fill="#2FA36B" opacity="0.75"/>
+<line x1="708" y1="181.0" x2="708" y2="229.0" stroke="#D9534F" stroke-width="1.6" opacity="0.75"/>
+<rect x="704" y="188.0" width="8" height="34" fill="#D9534F" opacity="0.75"/>
+<line x1="726" y1="186.0" x2="726" y2="222.0" stroke="#2FA36B" stroke-width="1.6" opacity="0.75"/>
+<rect x="722" y="193.0" width="8" height="22" fill="#2FA36B" opacity="0.75"/>
+<line x1="744" y1="161.0" x2="744" y2="215.0" stroke="#D9534F" stroke-width="1.6" opacity="0.75"/>
+<rect x="740" y="168.0" width="8" height="40" fill="#D9534F" opacity="0.75"/>
+<line x1="762" y1="164.0" x2="762" y2="208.0" stroke="#D9534F" stroke-width="1.6" opacity="0.75"/>
+<rect x="758" y="171.0" width="8" height="30" fill="#D9534F" opacity="0.75"/>
+<line x1="780" y1="171.0" x2="780" y2="201.0" stroke="#2FA36B" stroke-width="1.6" opacity="0.75"/>
+<rect x="776" y="178.0" width="8" height="16" fill="#2FA36B" opacity="0.75"/>
+<line x1="632" y1="103.3" x2="1004" y2="103.3" stroke="#4C8DFF" stroke-width="2" opacity="0.9"/>
+<text x="1010" y="109.3" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="18" fill="#4C8DFF">Bull H 27,134</text>
+<line x1="632" y1="158.4" x2="1004" y2="158.4" stroke="#A46BE8" stroke-width="1.2" opacity="0.9"/>
+<text x="1010" y="164.4" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="18" fill="#A46BE8">Bear H 26,937</text>
+<line x1="632" y1="209.1" x2="1004" y2="209.1" stroke="#A9B4C4" stroke-width="1.2" opacity="0.9"/>
+<text x="1010" y="215.1" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="18" fill="#A9B4C4">HG 26,756.5</text>
+<line x1="632" y1="244.4" x2="1004" y2="244.4" stroke="#7FD08A" stroke-width="2" opacity="0.9"/>
+<text x="1010" y="250.4" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="18" fill="#7FD08A">DD 26,630</text>
+<line x1="632" y1="270.4" x2="1004" y2="270.4" stroke="#F5A623" stroke-width="2" opacity="0.9"/>
+<text x="1010" y="276.4" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="18" fill="#F5A623">MHP 26,537.8</text>
+<line x1="632" y1="299.3" x2="1004" y2="299.3" stroke="#2FC8D8" stroke-width="2" opacity="0.9"/>
+<text x="1010" y="305.3" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="18" fill="#2FC8D8">HP 26,434.8</text>
+<line x1="632" y1="336" x2="1120" y2="336" stroke="#1B2330"/>
+<g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="16">
+<text x="632" y="352" fill="#5D6878">HG</text><text x="662" y="352" fill="#A9B4C4">-32.40</text>
+<text x="742" y="352" fill="#5D6878">MHP</text><text x="778" y="352" fill="#F5A623">+6.50</text>
+<text x="846" y="352" fill="#5D6878">HP</text><text x="872" y="352" fill="#2FC8D8">-43.59</text>
+<text x="960" y="352" fill="#5D6878">ARB</text><text x="996" y="352" fill="#14B8A6">3.35</text>
+</g>
 </svg>
