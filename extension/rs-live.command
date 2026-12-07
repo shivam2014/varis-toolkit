@@ -1,27 +1,23 @@
 #!/bin/bash
-# RS Live: open the popup without hunting for the toolbar icon.
+# RS Live: bring up the popup window in one step.
 #
-# Chrome blocks chrome-extension:// pages inside --app windows
-# (ERR_BLOCKED_BY_CLIENT), so the default opens a fresh Chrome window with the
-# popup as its only tab. For a true popup window, use the extension shortcut:
-# Alt+Shift+L while Chrome is running.
+# Chrome refuses external navigation to chrome-extension:// pages, so a URL
+# launch lands on a blocked page. The only working door is the extension's own
+# command, which the script triggers with the Alt+Shift+L shortcut.
 #
-# The extension id is derived from the absolute path it was loaded from:
-#   printf '%s' "$DIR" | shasum -a 256 | cut -c1-32 | tr '0-9a-f' 'a-p'
+# Requirements: Chrome installed, the extension loaded, and Accessibility
+# permission for whatever runs this script (macOS prompts once).
 set -euo pipefail
 
-ID="${RS_LIVE_ID:-gellmjjikiolhegiocjkbicfjnplooom}"
 APP="${RS_LIVE_CHROME:-Google Chrome}"
-URL="chrome-extension://$ID/popup.html"
+KEY="${RS_LIVE_KEY:-l}"
 
-if [ "${1:-}" = "--current" ]; then
-  open -a "$APP" "$URL"
-  exit 0
+if ! pgrep -x "$APP" >/dev/null 2>&1; then
+  open -a "$APP"
+  sleep 3
 fi
 
-if [ "${1:-}" = "--app" ]; then
-  open -na "$APP" --args --app="$URL" --window-size=500,470
-  exit 0
-fi
-
-open -na "$APP" --args --new-window "$URL"
+osascript \
+  -e "tell application \"$APP\" to activate" \
+  -e 'delay 0.5' \
+  -e "tell application \"System Events\" to keystroke \"$KEY\" using {option down, shift down}"

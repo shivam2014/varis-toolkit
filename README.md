@@ -48,7 +48,7 @@ Without a valid token the liquidity step falls back to the monthly map and repor
 
 It records only while it is open. The socket sends live points, not history, so a session started at noon has nothing from 09:30.
 
-`extension/rs-live.command` skips the toolbar ritual: it opens the popup straight into its own Chrome window. Copy it to `~/bin/rs-live`, or wrap it in a tiny app for the Dock. `rs-live --tab` opens a normal tab instead.
+`extension/rs-live.command` skips the toolbar ritual. Chrome refuses external navigation to extension pages, so the script wakes Chrome and presses the extension shortcut instead: the popup opens as its own window in one step. Copy it to `~/bin/rs-live`, or keep the app in the Dock. macOS asks once for Accessibility permission. Rebind the key at `chrome://extensions/shortcuts`.
 
 ## The constraint that shapes everything
 
