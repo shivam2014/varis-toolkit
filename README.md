@@ -48,6 +48,8 @@ Without a valid token the liquidity step falls back to the monthly map and repor
 
 It records only while it is open. The socket sends live points, not history, so a session started at noon has nothing from 09:30.
 
+`extension/rs-live.command` skips the toolbar ritual: it opens the popup straight into its own Chrome window. Copy it to `~/bin/rs-live`, or wrap it in a tiny app for the Dock. `rs-live --tab` opens a normal tab instead.
+
 ## The constraint that shapes everything
 
 Pine Script cannot make HTTP requests, and TradingView has no public API for setting indicator inputs. The only surfaces that exist:
