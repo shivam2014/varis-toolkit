@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "RS Live \u2014 Resilience & ARB",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Live Rocket Scooter resilience and ARB in a popup window.",
   "permissions": [
     "storage",
@@ -11,6 +11,15 @@
     "https://rocket.place/*",
     "https://api.rocketscooter.com/*"
   ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "commands": {
+    "open-live": {
+      "suggested_key": { "default": "Alt+Shift+L" },
+      "description": "Open RS Live in a window"
+    }
+  },
   "action": {
     "default_popup": "popup.html",
     "default_title": "RS Live"
