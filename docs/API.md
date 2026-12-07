@@ -12,7 +12,8 @@ Everything below was called for real; anything unverified is marked **UNVERIFIED
 | `rocket.place` | web app shell, login, datafeed proxy | session cookie + JWT |
 | `rocketscooter.com/platform/api/v1` | platform data (RI, DD, dyn HP, events, resilience) | `Authorization: Bearer <jwt>` |
 | `www.rocketscooter.com/rsindicator-api` | Chrome-extension API (returns **draw commands**, not raw data) | `Authorization: Bearer <jwt>` |
-| `wss://www.rocketscooter.com/rsindicator` | websocket for resilience streaming | token |
+| `wss://rocketscooter.com/resilience` | live resilience stream used by the platform | token in handshake |
+| `wss://www.rocketscooter.com/rsindicator` | extension stream (**UNVERIFIED**) | token |
 
 ### Auth token
 
@@ -195,7 +196,11 @@ Index constituents with market caps only — used for the DD ratio / resilience.
 
 ### 2.6 `GET /saved-resilience/{date}`
 
-407 rows (~151 KB). `time` is UTC ISO; `val` holds the resilience counters.
+**End-of-day archive, not a live feed.** Measured 2026-11-19 at 11:45 ET: this
+endpoint held only 6 rows (14:30–14:35 UTC) while the live socket already had
+138 rows to 16:47 UTC. The previous session had 409 rows after the close. Use
+the socket in §2.10 for intraday values. `time` is UTC ISO; `val` holds the
+resilience counters.
 
 ```json
 { "time":"2026-10-29T13:30:00.000Z",
@@ -218,6 +223,93 @@ Both return `[]` for this account. **UNVERIFIED** whether they ever carry data.
 ### 2.9 `GET /saved-table/`
 
 404. **UNVERIFIED** — probably `/saved-table/{date}` or user-scoped.
+
+### 2.10 `wss://rocketscooter.com/resilience` — live resilience
+
+This is the platform's live feed; no CQG connection is involved. Verified
+2026-11-19 during RTH.
+
+Handshake (first message after open):
+
+```text
+hello:<jwt>
+```
+
+The app sends `hi:<jwt>` after it has already received an array (reconnect path);
+`hello` works on a fresh connection. Bad token → `{"auth-failed":...}` or the
+string `"auth-failed"`. The server sends `"ping"` every ~5 s.
+
+Message order:
+
+1. `{"alerts":{"SPY":"red:D","QQQ":"yellow:U",…},"announcement":{}}`
+2. An **array** of the session's rows, same shape as §2.6 (`{val,time}`), from
+   09:30 ET to the current minute. 138 rows at 11:47 ET on 2026-11-19.
+3. A **live object every ~2 s** with the fields flattened, plus extras:
+
+```json
+{ "sthp":82.83, "stmhp":96.47, "nthp":96.71, "ntmhp":100,
+  "srhg":-37.47, "nrhg":-20.06, "ruhg":-37.27,
+  "srmhp":-55.31, "nrmhp":-63.35, "shp":-62.46, "nhp":-60.32, "sdd":0.57,
+  "sppp":99.76, "nqpp":100, "rupp":94.72,
+  "smcap":70176920365468, "simcap":70350718563288,
+  "nmcap":4234766…, "nimcap":4234…,
+  "alerts":{…}, "state":"OPEN", "announcement":{} }
+```
+
+Mapping to the dashboard's three resilience numbers:
+
+| Display | SP | NQ | RU |
+|---|---|---|---|
+| Res vs HG | `srhg` | `nrhg` | `ruhg` |
+| Res vs MHP | `srmhp` | `nrmhp` | — (RU has no MHP line) |
+| Res vs HP | `shp` | `nhp` | — |
+| DD | `sdd` | — | — |
+
+`eventsLog` messages also arrive on this socket; ignore them or use them as a
+level-crossing feed.
+
+### 2.11 ARB ("speed") — needs a futures price
+
+The `SP500 Arb` / `NQ100 Arb` chart studies plot one line titled **Speed**.
+The platform's own calculation (verbatim from the bundle):
+
+```text
+SP speed = (simcap - smcap) / (smcap / ES_price)
+NQ speed = (nimcap - nmcap) / (nmcap / NQ_price)
+```
+
+`mcap` / `imcap` come from the live resilience row. The app takes `ES_price`
+and `NQ_price` from its CQG alerts (`F.US.EP…`, `F.US.ENQ…`), which is why ARB
+is blank without CQG. Any live futures quote works; the formula is unchanged.
+This is a point value, not a percentage — a stale futures price produces a
+wrong value, so feed it live.
+
+### 2.12 Liquidity pockets — walls + price
+
+The scanner's `I Pocket` / `L Pocket` columns are client-side calculations over
+`man_HP_walls` from `/hpa` and the current price. The platform algorithm,
+copied from the bundle:
+
+```text
+dense = man_HP_walls where call > 0 or put > 0, sorted by strike
+if price < first.strike or price > last.strike -> no pocket
+prev = first
+for each wall w in dense:
+  if w.strike >= price:
+    if w.call > 0 and prev.call > 0 -> no pocket
+    if w.put  > 0 and prev.put  > 0 -> no pocket
+    if w.call > 0 and prev.put  > 0 -> liquidity pocket  (prev.strike, w.strike)
+    if w.put  > 0 and prev.call > 0 -> illiquidity pocket (prev.strike, w.strike)
+  prev = w
+```
+
+`WallTgtU = abs(100 * (pocketHi - price) / price)`,
+`WallTgtD = abs(100 * (price - pocketLo) / pocketLo)` (the `abs %` mode).
+Pockets are ETF-native (SPY/QQQ/IWM); for a futures root, scale the strikes by
+`futuresPrice / etfPrice` and compare against the futures price. The pocket
+type is invariant under that scaling.
+
+`scripts/live.mjs` implements §2.10–2.12 without CQG. See §7.
 
 ---
 
@@ -264,8 +356,10 @@ no data for SPY/QQQ/NQ on the dates tested.
 
 ### 3.4 `wss://www.rocketscooter.com/rsindicator`
 
-Resilience stream. The extension opens it with the bearer token and receives
-`study:<name>` payloads for resilience/ARB panes. UNVERIFIED payload shape.
+Extension-side stream, opened with the bearer token; sends `study:<name>`
+payloads for resilience/ARB panes. UNVERIFIED payload shape. The platform's own
+live resilience socket is `wss://rocketscooter.com/resilience` (§2.10); use that
+one for a plain client.
 
 ---
 
@@ -308,11 +402,12 @@ RI/DD rows exist for all of them; only HP/MHP needs the ETF.
 1. `tickerList` is required on `ddbands`; omitting it is a 400, not a default.
 2. Dates are the **prior session**. Today's date returns `[]` until 17:30 ET.
 3. Values are rounded **down** to tick size for display; keep the raw number if you need precision.
-4. `hpa` needs `monthlyExp` (third Friday of the next month) or it returns "Not Supported".
+4. `hpa` needs `monthlyExp` (the **nearest** third Friday: this month while it is ahead, otherwise next month) or it returns "Not Supported".
 5. `hpa` must be called with the **ETF** symbol; futures roots 400 or resolve to unrelated equities.
 6. `monthly-map` is slow — allow >10 s, and expect `[]` for many symbol/date pairs.
 7. Token dies after ~3.5 days; re-open `rocket.place` to mint a new one.
 8. The two HP systems disagree on purpose. Extension = `dynhp`; website chart = `hpa`.
+9. CQG is **not** required for `ddbands`, `dyn-hp`, `hpa` or the resilience socket. It is only the futures quote/trading pipe for rocket.place's chart. The scanner's `Price` column (and therefore ARB/pockets in the UI) needs a price; any feed can supply it (§2.11–2.12).
 
 ---
 
@@ -342,3 +437,14 @@ MHP = floor(monthlyHp * ratio, tick)
 GET /rsindicator-api/ddbands?ticker=NQ    → upperBand, lowerBand
 GET /rsindicator-api/dynhp?ticker=QQQ     → dynHP, dynMHP (unscaled)
 ```
+
+**Live resilience + ARB + pockets without CQG**
+
+```
+node scripts/live.mjs --es=7350.5 --nq=27407
+node scripts/live.mjs --quotes=quotes.json      # { "ES":…, "NQ":…, "SPY":…, "QQQ":… }
+```
+
+`scripts/live.mjs` opens `wss://rocketscooter.com/resilience` (§2.10), polls
+`/hpa` every minute (§2.12) and computes ARB from the live cap fields plus the
+futures quotes (§2.11). The RS token comes from the same profile as `ri.mjs`.

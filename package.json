@@ -7,7 +7,8 @@
   "scripts": {
     "login": "node scripts/ri.mjs --login",
     "fetch": "node scripts/ri.mjs",
-    "contracts": "node scripts/ri.mjs --contracts"
+    "contracts": "node scripts/ri.mjs --contracts",
+    "live": "node scripts/live.mjs"
   },
   "dependencies": {
     "playwright": "1.60.0"

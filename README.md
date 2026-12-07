@@ -70,6 +70,7 @@ rocket.place  ──►  block  ──►  TradingView
 ```
 
 - `scripts/ri.mjs` — desktop puller. Contract calendar, HP/MHP scaling, patches the Pine file, clipboard.
+- `scripts/live.mjs` — live resilience + ARB + liquidity pockets without a CQG connection. Feed it your ES/NQ quotes.
 - `start.command` / `start.bat` / `start.sh` — double-click launchers for Mac, Windows and Linux.
 - `userscript/varis-one-tap.user.js` — one script, two origins. On rocket.place it stores the login token; on TradingView it fetches, writes every pane, saves.
 - `pine/varis_bands.pine` — the indicator: session VWAP, RI ladder in RI units, DD, Dyn HP/MHP, 09:30 HP/MHP, HG.
