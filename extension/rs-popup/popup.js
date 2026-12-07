@@ -1,6 +1,7 @@
 // RS Live popup: charting login, RESILIENCE socket, canvas.
 const $ = (id) => document.getElementById(id);
 const KEY = 'varis-a90eb2e5e0';
+const SKEY = 'varis-series-v1';
 
 let token = null;
 let ws = null;
@@ -9,6 +10,9 @@ let series = { NQ: [], SP: [], RU: [] };
 let lastArb = { NQ: 0, SP: 0, RU: 0 };
 let lastDD = { NQ: 0, SP: 0, RU: 0 };
 let status = 'idle';
+let view = { a: null, b: null };
+let drag = null;
+let saveT = null;
 
 const COLORS = { HG: '#7fb2ff', MHP: '#f0a020', HP: '#b8c0cc' };
 const ARB_MULT = { NQ: 22222, SP: 7777, RU: 0 };
@@ -22,6 +26,27 @@ async function getStore() {
 }
 async function setStore(v) {
   return new Promise((res) => chrome.storage.local.set({ [KEY]: v }, res));
+}
+
+// Keep the captured session across popup closes. The socket only sends live
+// points, so whatever was recorded earlier today is all there is.
+function saveSoon() {
+  if (saveT) return;
+  saveT = setTimeout(() => {
+    saveT = null;
+    const out = { NQ: series.NQ, SP: series.SP, RU: series.RU };
+    chrome.storage.local.set({ [SKEY]: { series: out, arb: lastArb, dd: lastDD } });
+  }, 10000);
+}
+
+async function restore() {
+  const r = await new Promise((res) => chrome.storage.local.get([SKEY], (v) => res(v[SKEY] || null)));
+  if (!r || !r.series) return;
+  for (const k of ['NQ', 'SP', 'RU']) {
+    if (Array.isArray(r.series[k])) series[k] = r.series[k];
+  }
+  if (r.arb) lastArb = { ...lastArb, ...r.arb };
+  if (r.dd) lastDD = { ...lastDD, ...r.dd };
 }
 
 async function login(email, password) {
@@ -78,9 +103,12 @@ function connect() {
 }
 
 function ingest(p) {
-  const t = Number(p?.params?.time);
+  const raw = Number(p?.params?.time);
+  if (!Number.isFinite(raw)) return;
+  // seconds or milliseconds, whichever the feed sends
+  const t = raw < 1e11 ? raw * 1000 : raw;
   const v = p?.params?.value;
-  if (!Number.isFinite(t) || !v) return;
+  if (!v) return;
   for (const k of ['NQ', 'SP', 'RU']) {
     const row = v[k];
     if (!row) continue;
@@ -96,9 +124,42 @@ function ingest(p) {
     const dd = Number(row.DD);
     if (Number.isFinite(dd)) lastDD[k] = dd;
   }
+  saveSoon();
 }
 
 function fmt(x) { return Number.isFinite(x) ? x.toFixed(2) : '—'; }
+
+function etTime(t) {
+  return new Date(t).toLocaleTimeString('en-US', {
+    timeZone: 'America/New_York', hour: '2-digit', minute: '2-digit', hour12: false,
+  });
+}
+
+function drawAxis(ctx, W, H, AX, v0, v1) {
+  const base = H - AX;
+  ctx.strokeStyle = '#1e2633';
+  ctx.beginPath();
+  ctx.moveTo(0, base + 0.5);
+  ctx.lineTo(W, base + 0.5);
+  ctx.stroke();
+  if (v0 == null || v1 == null) return;
+  const spanMs = Math.max(1, v1 - v0);
+  const steps = [1, 2, 5, 10, 15, 30, 60, 120, 240, 480];
+  const mins = steps.find((s) => spanMs / 60000 / s <= 7) || 480;
+  const stepMs = mins * 60000;
+  ctx.fillStyle = '#8f97a6';
+  ctx.font = '9px -apple-system, Helvetica, Arial';
+  ctx.textAlign = 'center';
+  for (let t = Math.ceil(v0 / stepMs) * stepMs; t <= v1; t += stepMs) {
+    const px = ((t - v0) / spanMs) * (W - 4) + 2;
+    ctx.strokeStyle = '#1c2431';
+    ctx.beginPath();
+    ctx.moveTo(px, 2);
+    ctx.lineTo(px, base);
+    ctx.stroke();
+    ctx.fillText(etTime(t), px, H - 4);
+  }
+}
 
 function render() {
   const s = series[keep];
@@ -124,24 +185,41 @@ function render() {
   ctx.strokeStyle = '#1e2633';
   ctx.lineWidth = 1;
   ctx.strokeRect(0.5, 0.5, W - 1, H - 1);
-  const y0 = H / 2;
+
+  const AX = 16;
+  const PH = H - AX;
+  const mid = PH / 2;
   ctx.strokeStyle = '#59616f';
   ctx.setLineDash([5, 4]);
-  ctx.beginPath(); ctx.moveTo(0, y0); ctx.lineTo(W, y0); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(0, mid); ctx.lineTo(W, mid); ctx.stroke();
   ctx.setLineDash([]);
 
-  if (s.length < 2) return;
-  const t0 = s[0].t, t1 = s[s.length - 1].t;
-  const x = (t) => ((t - t0) / Math.max(1, t1 - t0)) * (W - 4) + 2;
-  const y = (v) => Math.max(2, Math.min(H - 2, y0 - (Math.max(-100, Math.min(100, v)) / 100) * (H / 2 - 4)));
+  if (s.length < 2) { drawAxis(ctx, W, H, AX, null, null); return; }
+  const d0 = s[0].t, d1 = s[s.length - 1].t;
+  let v0 = view.a == null ? d0 : view.a;
+  let v1 = view.b == null ? d1 : view.b;
+  if (v1 <= v0) { v0 = d0; v1 = d1; }
+  const span = Math.max(60000, v1 - v0);
+  if (v1 - v0 > d1 - d0) { v0 = d0; v1 = d1; }
+  if (v0 < d0) { v0 = d0; v1 = Math.min(d1, d0 + span); }
+  if (v1 > d1) { v1 = d1; v0 = Math.max(d0, d1 - span); }
+  if (v1 - v0 < 60000) v1 = v0 + 60000;
+
+  const x = (t) => ((t - v0) / Math.max(1, v1 - v0)) * (W - 4) + 2;
+  const y = (v) => Math.max(2, Math.min(PH - 2, mid - (Math.max(-100, Math.min(100, v)) / 100) * (PH / 2 - 4)));
   const line = (key) => {
     ctx.strokeStyle = COLORS[key];
     ctx.lineWidth = 1.6;
     ctx.beginPath();
-    s.forEach((p, i) => { const px = x(p.t), py = y(p[key]); i ? ctx.lineTo(px, py) : ctx.moveTo(px, py); });
+    s.forEach((p, i) => {
+      if (p.t < v0 || p.t > v1) return;
+      const px = x(p.t), py = y(p[key]);
+      if (i && x(s[i - 1].t) >= v0) ctx.lineTo(px, py); else ctx.moveTo(px, py);
+    });
     ctx.stroke();
   };
   line('HG'); line('MHP'); line('HP');
+  drawAxis(ctx, W, H, AX, v0, v1);
 }
 
 function etClock() {
@@ -156,6 +234,60 @@ document.querySelectorAll('.seg button').forEach((b) => {
     render();
   });
 });
+
+function dataRange() {
+  const s = series[keep];
+  if (s.length < 2) return null;
+  return { d0: s[0].t, d1: s[s.length - 1].t };
+}
+
+const cvEl = $('c');
+
+cvEl.addEventListener('wheel', (e) => {
+  const r = dataRange();
+  if (!r) return;
+  e.preventDefault();
+  const { d0, d1 } = r;
+  let a = view.a == null ? d0 : view.a;
+  let b = view.b == null ? d1 : view.b;
+  const span = Math.max(60000, b - a);
+  const rect = cvEl.getBoundingClientRect();
+  const f = Math.max(0, Math.min(1, (e.clientX - rect.left - 2) / Math.max(1, rect.width - 4)));
+  const pivot = a + span * f;
+  const k = e.deltaY > 0 ? 1.25 : 1 / 1.25;
+  const ns = Math.max(5 * 60000, Math.min(d1 - d0, span * k));
+  let na = pivot - ns * f;
+  let nb = na + ns;
+  if (na < d0) { na = d0; nb = d0 + ns; }
+  if (nb > d1) { nb = d1; na = d1 - ns; }
+  view = { a: na, b: nb };
+  render();
+}, { passive: false });
+
+cvEl.addEventListener('mousedown', (e) => {
+  const r = dataRange();
+  if (!r) return;
+  drag = { x: e.clientX, a: view.a == null ? r.d0 : view.a, b: view.b == null ? r.d1 : view.b };
+});
+
+window.addEventListener('mouseup', () => { drag = null; });
+
+window.addEventListener('mousemove', (e) => {
+  if (!drag) return;
+  const r = dataRange();
+  if (!r) return;
+  const rect = cvEl.getBoundingClientRect();
+  const pxPerMs = Math.max(1, rect.width - 4) / Math.max(1, drag.b - drag.a);
+  const dt = (drag.x - e.clientX) / pxPerMs;
+  let a = drag.a + dt;
+  let b = drag.b + dt;
+  if (a < r.d0) { b += r.d0 - a; a = r.d0; }
+  if (b > r.d1) { a -= b - r.d1; b = r.d1; }
+  view = { a, b };
+  render();
+});
+
+cvEl.addEventListener('dblclick', () => { view = { a: null, b: null }; render(); });
 
 $('btnLogin').addEventListener('click', async () => {
   setErr('');
@@ -193,6 +325,8 @@ $('btnWin').addEventListener('click', () => {
   etClock();
   setInterval(etClock, 1000);
   setInterval(render, 5000);
+  await restore();
+  render();
   const saved = await getStore();
   if (saved) {
     token = saved;
