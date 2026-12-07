@@ -211,11 +211,14 @@ function render() {
     ctx.strokeStyle = COLORS[key];
     ctx.lineWidth = 1.6;
     ctx.beginPath();
-    s.forEach((p, i) => {
-      if (p.t < v0 || p.t > v1) return;
+    let started = false;
+    for (const p of s) {
+      if (p.t < v0) { started = false; continue; }
+      if (p.t > v1) break;
       const px = x(p.t), py = y(p[key]);
-      if (i && x(s[i - 1].t) >= v0) ctx.lineTo(px, py); else ctx.moveTo(px, py);
-    });
+      if (started) ctx.lineTo(px, py);
+      else { ctx.moveTo(px, py); started = true; }
+    }
     ctx.stroke();
   };
   line('HG'); line('MHP'); line('HP');
