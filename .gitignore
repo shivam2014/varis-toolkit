@@ -11,4 +11,5 @@ debug.*
 dist/
 ri-data.txt
 ri-history/
+auto-probe.mjs
 *.local
