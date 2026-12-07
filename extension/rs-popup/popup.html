@@ -1,0 +1,72 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  :root { color-scheme: dark; }
+  html, body { height: 100%; }
+  body { margin: 0; background: #0f141c; color: #d8dfe7;
+         font: 12px/1.35 Montserrat, -apple-system, Helvetica, Arial; width: auto; min-width: 420px; display: flex; }
+  .wrap { padding: 10px 12px 8px; width: 100%; margin: 0; display: flex; flex-direction: column; height: 100%; box-sizing: border-box; }
+  .top { display: flex; align-items: center; gap: 6px; }
+  .name { font-weight: 700; font-size: 13px; }
+  .seg { margin-left: auto; display: flex; gap: 4px; }
+  .seg button { background: #1a2230; color: #9aa3b2; border: 1px solid #2a3342;
+                border-radius: 5px; font: 11px inherit; padding: 3px 7px; cursor: pointer; }
+  .seg button.on { background: #223052; color: #e8eaf0; border-color: #3b6fb8; }
+  .vals { display: flex; gap: 10px; margin: 6px 0 4px; font-weight: 600; }
+  .hg { color: #7fb2ff; } .mhp { color: #f0a020; } .hp { color: #b8c0cc; }
+  .arb { margin-left: auto; color: #5eead4; }
+  .dd { color: #9CCC65; }
+  .sub { color: #8f97a6; font-size: 10px; min-height: 14px; }
+  canvas { display: block; flex: 1 1 auto; width: 100%; height: auto; min-height: 120px; background: #0d1219;
+           border: 1px solid #1e2633; border-radius: 6px; }
+  .foot { display: flex; gap: 6px; margin-top: 8px; align-items: center; }
+  .foot button { background: #1a2230; color: #d8dfe7; border: 1px solid #2a3342;
+                 border-radius: 5px; font: 11px inherit; padding: 4px 8px; cursor: pointer; }
+  .foot .grow { margin-left: auto; color: #8f97a6; font-size: 10px; }
+  .login { display: none; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+  .login.on { display: flex; }
+  .login input { flex: 1 1 45%; background: #0d1219; color: #e8eaf0; border: 1px solid #2a3342;
+                 border-radius: 5px; padding: 4px 6px; font: 11px inherit; }
+  .login button { background: #2563eb; color: #fff; border: 0; border-radius: 5px;
+                  padding: 5px 10px; font: 11px inherit; cursor: pointer; }
+  .err { color: #ef9a9a; font-size: 10px; margin-top: 5px; min-height: 12px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top">
+    <span class="name">RS Live</span>
+    <span class="sub" id="status">idle</span>
+    <div class="seg">
+      <button data-k="NQ" class="on">NQ</button>
+      <button data-k="SP">SP</button>
+      <button data-k="RU">RU</button>
+    </div>
+  </div>
+  <div class="vals">
+    <span class="hg" id="vHG">HG —</span>
+    <span class="mhp" id="vMHP">MHP —</span>
+    <span class="hp" id="vHP">HP —</span>
+    <span class="dd" id="vDD">DD —</span>
+    <span class="arb" id="vARB">ARB —</span>
+  </div>
+  <div class="sub" id="sub">Live during RTH. One point per minute over the socket.</div>
+  <canvas id="c" width="792" height="264"></canvas>
+  <div class="foot">
+    <button id="btnWin">Open window</button>
+    <button id="btnToken">Copy token</button>
+    <button id="btnLogout">Sign out</button>
+    <span class="grow" id="clock"></span>
+  </div>
+  <div class="login" id="login">
+    <input id="email" placeholder="email" autocomplete="username">
+    <input id="pass" type="password" placeholder="password" autocomplete="current-password">
+    <button id="btnLogin">Sign in</button>
+  </div>
+  <div class="err" id="err"></div>
+</div>
+<script src="popup.js"></script>
+</body>
+</html>

@@ -1,5 +1,7 @@
 # private browser session — never commit
 profile/
+scripts/profile-tv/
+*.pma
 node_modules/
 logs/
 debug.*

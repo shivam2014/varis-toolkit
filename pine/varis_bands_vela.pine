@@ -1,0 +1,929 @@
+//@version=6
+// ─────────────────────────────────────────────────────────────────────────────
+//  VARIS BANDS + ROCKET SCOOTER LEVELS
+//
+//  VWAP-centered RI ladder, distances in RI:
+//    RI 1/3 (0.33) · RI 1 (inner, 0.5) · RI 2/3 (0.67) · RI 2 (outer, 1.0)
+//    RI 1.5 · RI 2.5 · RI 3 · RI 4 · RI 5 (1.25 / 1.5 / 2.0 / 2.5 in inner units)
+//
+//  Session levels from the RI/DD table:
+//    DD upper / lower        (green)   whole futures day
+//    Dyn HP / Dyn MHP        (aqua/orange) whole session, ETF-scaled
+//    HG  half gap            (grey)   (prev close + RTH open) / 2
+//
+//  One data string drives everything:
+//    ROOT=.../bearLo/bearHi[/month:close|...][/month][/etfHp/etfMhp/etfPrev/etfOpen/zoneList]
+//    zoneList is "BULL:642-720|BEAR:544.8-635" in raw ETF prices.
+//  The optional field after the 11th lists every month's close, so the chart can
+//  pick the contract it is actually trading. 11-field blocks still work.
+// ─────────────────────────────────────────────────────────────────────────────
+indicator("Varis Bands new", "VARIS new", overlay = true, max_lines_count = 500, max_labels_count = 500, max_boxes_count = 500)
+
+// ── VWAP ─────────────────────────────────────────────────────────────────────
+gVW    = "VWAP"
+src    = input.source(hlc3, "Source", group = gVW)
+anchor = input.string("Session", "Anchor", options = ["Session", "Week", "Month"], group = gVW, tooltip = "Session resets at the start of each futures trading day (CME: 18:00 ET / 17:00 CT).")
+showVW = input.bool(true, "Show VWAP", group = gVW)
+vwOnly = input.bool(false, "Plot VWAP alone on unlisted symbols", group = gVW, tooltip = "Off = nothing plots unless the symbol has a risk interval.")
+mini        = input.bool(false, "Minimal mode  (ladder only)", group = gVW, tooltip = "On: keeps VWAP, the RI ladder, DD, Dyn HP/MHP and the 09:30 HP/MHP; hides HG, zones and the RI labels. Off: everything draws as configured.")
+
+// ── Data ─────────────────────────────────────────────────────────────────────
+gD = "Data"
+// The block lives in code so saving this script pushes new values to every chart
+// on every device. The text area below overrides it for one chart.
+RI_DATA = "6A=0.0024/0.6607/0.6559/0/0/0/0/0/0/0/0/Z26:0.6583|F27:0.6638|H27:0.6575|J27:0.662/Z26/0/0/0, 6E=0.00205/1.08525/1.08115/0/0/0/0/0/0/0/0/Z26:1.0832|F27:1.0848|G27:1.085|H27:1.0875|J27:1.0925/Z26/0/0/0, 6N=0.0016/0.5396/0.5364/0/0/0/0/0/0/0/0/Z26:0.538|H27:0.5398/Z26/0/0/0, BTC=1445/49520/46630/0/0/0/0/0/0/0/0/Z26:48075|F27:48280|G27:55040|H27:50105/Z26/0/0/0, CL=1.09/84.16/81.98/82.92/82.62/83.92/83.92/0/0/0/0/F27:83.07|G27:81.95|H27:80.81|J27:79.62|K27:78.46/F27/140/140/138.58/138.82/BEAR:119.9-135|BEAR:140.9-141|BULL:136-140|BULL:142-165, ES=72.25/7372.5/7228/7298/7283/7284.25/7244.25/0/0/0/0/Z26:7300.25|H27:7366.75|M27:7443/Z26/726.5/722.5/728.08/724.81/BEAR:349.8-385|BEAR:479.8-500|BEAR:559.8-560|BEAR:614.8-615|BEAR:639.8-660|BEAR:684.8-685|BEAR:719.8-725|BEAR:729.8-730|BEAR:734.8-760|BULL:400-400.2|BULL:540-540.2|BULL:570-570.2|BULL:620-620.2|BULL:675-675.2|BULL:701-717|BULL:727-729|BULL:731-734|BULL:814-870, GC=29.1/3835.9/3777.7/3745.7/3767.6/3714.5/3774.8/0/0/0/0/Z26:3791.8|F27:3806.8|G27:3820.1|H27:3832.2|J27:3851.5/F27/338.5/344/346.91/344.64/BEAR:319.8-325|BEAR:327.8-328|BEAR:331.8-332|BEAR:338.8-339|BEAR:341.8-342|BULL:327-327.2|BULL:330-330.2|BULL:335-338|BULL:340-341|BULL:343-359, HE=0.5/54.575/53.575/0/0/0/0/0/0/0/0/Z26:54.075|G27:59.775|J27:68.575|K27:73.25/Z26/0/0/0, HG=0.063/5.671/5.545/0/0/0/0/0/0/0/0/Z26:5.572|F27:5.608|G27:5.6585|H27:5.6765|J27:5.704|K27:5.73/F27/0/0/0, HO=0.0357/3.4917/3.4203/0/0/0/0/0/0/0/0/F27:3.456|G27:3.4314|H27:3.3898|J27:3.321|K27:3.2575/F27/0/0/0, M2K=61.6/2835.9/2712.7/2769.7/2754.6/2731/2726/0/0/0/0/Z26:2774.3|H27:2798.4/Z26/271.5/271/275.8/274.9/BEAR:169.9-240|BEAR:252.9-253|BEAR:289.9-300|BULL:245-245.1|BULL:265-278|BULL:320-320.1, MES=72.25/7371.75/7227.25/7297.25/7282.25/7283.5/7243.5/0/0/0/0/Z26:7299.5|H27:7371.5|M27:7436/Z26/726.5/722.5/728.08/724.81/BEAR:349.8-385|BEAR:479.8-500|BEAR:559.8-560|BEAR:614.8-615|BEAR:639.8-660|BEAR:684.8-685|BEAR:719.8-725|BEAR:729.8-730|BEAR:734.8-760|BULL:400-400.2|BULL:540-540.2|BULL:570-570.2|BULL:620-620.2|BULL:675-675.2|BULL:701-717|BULL:727-729|BULL:731-734|BULL:814-870, MNQ=295/27216.5/26626.5/26915.75/26915.75/26431.5/26534.25/0/0/0/0/Z26:26921.5|H27:27214.75|M27:27492.75/Z26/642.5/645/654.41/646.8/BEAR:449.8-450|BEAR:484.8-485|BEAR:514.8-535|BEAR:594.8-600|BEAR:634.8-655|BEAR:659.8-661|BEAR:669.8-700|BULL:470-470.2|BULL:500-510|BULL:540-570|BULL:610-630|BULL:656-659|BULL:662-662.2, NG=0.047/3.6/3.506/3.645/3.645/3.553/3.553/0/0/0/0/F27:3.553|G27:3.107|H27:2.395|J27:2.358|K27:2.42/F27/10/10/10/9.78/BULL:9-9.5, NQ=295/27220/26630/26919.25/26919.25/26434.75/26537.75/0/0/0/0/Z26:26925|H27:27209.25|M27:27516/Z26/642.5/645/654.41/646.8/BEAR:449.8-450|BEAR:484.8-485|BEAR:514.8-535|BEAR:594.8-600|BEAR:634.8-655|BEAR:659.8-661|BEAR:669.8-700|BULL:470-470.2|BULL:500-510|BULL:540-570|BULL:610-630|BULL:656-659|BULL:662-662.2, PL=13.6/1376.1/1348.9/0/0/0/0/0/0/0/0/F27:1362.5|J27:1376.2/F27/0/0/0, RB=0.0245/2.483/2.434/0/0/0/0/0/0/0/0/F27:2.4585|G27:2.4619|H27:2.4778|J27:2.6858|K27:2.6773/F27/0/0/0, RTY=61.6/2835.9/2712.7/2769.7/2754.6/2731/2726/0/0/0/0/Z26:2774.3|H27:2796.6|M27:2817/Z26/271.5/271/275.8/274.9/BEAR:169.9-240|BEAR:252.9-253|BEAR:289.9-300|BULL:245-245.1|BULL:265-278|BULL:320-320.1, SI=0.495/46.67/45.68/45.53/45.81/45.1/45.93/0/0/0/0/Z26:45.63|F27:46.175|G27:46.325|H27:46.5|K27:46.9/F27/40.75/41.5/41.72/40.65/BEAR:32.9-39|BEAR:41.4-41.5|BULL:40-41|BULL:42-51, UB=1.375/109.5938/106.8438/0/0/0/0/0/0/0/0/Z26:108.2188|H27:107.875|M27:106.875/Z26/0/0/0, VX=4.35/22.81/14.11/18.8/18.8/18.65/18.65/0/0/0/0/Z26:18.46|F27:18.46/Z26/20/20/19.79/20.31/BEAR:19.9-30|BULL:17.5-19.5, YM=419/51213/50375/50744/50744/50587/50537/0/0/0/0/Z26:50794|H27:51162|M27:51950/Z26/505.5/505/507.56/508.05/BEAR:384.9-465|BULL:470-510, ZB=0.5/107.375/106.375/0/0/0/0/0/0/0/0/Z26:106.875|H27:106.25/Z26/0/0/0, ZC=3/447.25/441.25/0/0/0/0/0/0/0/0/Z26:444.25|H27:460|K27:469.5/Z26/0/0/0, ZN=0.13/106.2081/105.9481/0/0/0/0/0/0/0/0/Z26:106.0781|H27:105.9219/Z26/0/0/0, ZS=1.25/1259.25/1256.75/0/0/0/0/0/0/0/0/F27:1258|H27:1259.25|K27:1263.75/F27/0/0/0"
+
+useOverride = input.bool(false, "Use data override", group = gD, tooltip = "Tick to use the pasted block below instead of the built-in one. The field stays greyed out until you tick it.")
+contractFix = input.string("", "Contract month override", group = gD, tooltip = "Pin the contract, e.g. Z26. Empty = Auto: a dated symbol uses its own month, otherwise the month the puller chose.")
+riOverride  = input.text_area("", "Data override", group = gD, active = useOverride, tooltip = "Paste the block. Format: ROOT=ri/ddU/ddL/dynHP/dynMHP/hp/mhp/bullLo/bullHi/bearLo/bearHi[/Z26:3881.7|F27:3898.8] — zeros mean not published, the optional 12th field is the month map. Commas or new lines between symbols.")
+
+ovActive = useOverride and riOverride != ""
+DATA_SRC = ovActive ? riOverride : RI_DATA
+mapSrc   = ovActive ? "override" : (useOverride ? "built-in (override empty)" : "built-in")
+
+// ── Ladder ───────────────────────────────────────────────────────────────────
+gL     = "RI ladder"
+mult1  = input.float(0.5000, "RI 1  (inner band, × RI)", step = 0.05, group = gL)
+mult2  = input.float(1.0000, "RI 2  (outer band, × RI)", step = 0.05, group = gL)
+f13    = input.float(0.3333, "RI 1/3  (× RI)", step = 0.0001, group = gL, tooltip = "Distance from VWAP in RI. 0.3333 = one third of RI 2.")
+f23    = input.float(0.6667, "RI 2/3  (× RI)", step = 0.0001, group = gL, tooltip = "Distance from VWAP in RI. 0.6667 = two thirds of RI 2.")
+f15    = input.float(1.5000, "RI 1.5  (of inner)", step = 0.05,   group = gL)
+f25    = input.float(2.5000, "RI 2.5  (of RI)", step = 0.05, group = gL)
+f30    = input.float(3.0000, "RI 3  (of RI)", step = 0.05, group = gL)
+f40    = input.float(4.0000, "RI 4  (of RI)", step = 0.05, group = gL)
+f50    = input.float(5.0000, "RI 5  (of RI)", step = 0.05, group = gL)
+show13 = input.bool(true, "Show RI 1/3", group = gL)
+show23 = input.bool(true, "Show RI 2/3", group = gL)
+show15 = input.bool(false, "Show RI 1.5", group = gL)
+show25 = input.bool(false, "Show RI 2.5", group = gL)
+show30 = input.bool(true, "Show RI 3", group = gL)
+show40 = input.bool(true, "Show RI 4", group = gL)
+show50 = input.bool(true, "Show RI 5", group = gL)
+
+// ── Session levels ───────────────────────────────────────────────────────────
+gLV      = "Session levels"
+showDD   = input.bool(true, "DD bands (prev close ± RI)", group = gLV)
+showHP   = input.bool(true, "Dynamic HP  (weekly, 17:30 model)", group = gLV)
+showMHP  = input.bool(true, "Dynamic MHP (monthly, 17:30 model)", group = gLV)
+showRTH  = input.bool(true, "HP / MHP  (09:30 calc, after the open)", group = gLV)
+showZones= input.bool(true, "Bull / Bear zones  (after the open)", group = gLV)
+showHG   = input.bool(true, "HG half gap", group = gLV)
+showQQ   = input.bool(true, "QQQ open / close", group = gLV)
+showGap  = input.bool(true, "Shade the gap", group = gLV)
+
+// Minimal mode is the master gate for everything except the ladder.
+eDD    = showDD
+eHP    = showHP
+eMHP   = showMHP
+eRTH   = showRTH
+zGrey  = #78909C
+eZones = showZones and not mini
+eHG    = showHG    and not mini
+eQQ    = showQQ    and not mini
+eGap   = showGap   and not mini
+
+// ── Style ────────────────────────────────────────────────────────────────────
+// Const colours: a series colour (e.g. one chosen by an input) makes TradingView
+// create extra internal plots and blows the 64-plot budget, so the palette is
+// hard-coded. Swap these hexes for the dark set below if you trade dark charts.
+//
+//   dark:  VWAP #FF5252 · RI2 #B39DDB · RI1 #9575CD · minor #7E6BA8
+//          DD #9CCC65 · DynHP #FFD54F · DynMHP #FFA726
+//          HP #4DD0E1 · MHP #FF7043 · Bull #546E7A · Bear #8D6E63 · HG #90A4AE
+gS        = "Style"
+colVwap    = input.color(#C62828, "VWAP", group = gS)
+colRI2     = input.color(#4527A0, "RI 2 outer", group = gS)
+colRI1     = input.color(#7E57C2, "RI 1 inner", group = gS)
+colMinor   = input.color(#9575CD, "RI 1/3 · 2/3 · 1.5", group = gS)
+colRI25    = input.color(#311B92, "RI 2.5", group = gS)
+colRI3     = input.color(#1A1363, "RI 3", group = gS)
+colRI4     = input.color(#2D1B69, "RI 4", group = gS)
+colRI5     = input.color(#0F0A2E, "RI 5", group = gS)
+colDD      = input.color(#388E3C, "DD bands", group = gS)
+colHP      = input.color(#B26A00, "Dyn HP", group = gS)
+colMHP     = input.color(#D9480F, "Dyn MHP", group = gS)
+colHP_RTH  = input.color(#00695C, "HP  (09:30)", group = gS)
+colMHP_RTH = input.color(#E65100, "MHP (09:30)", group = gS)
+colBull    = input.color(#1565C0, "Bull zone", group = gS)
+colBear    = input.color(#6A1B9A, "Bear zone", group = gS)
+colHG      = input.color(#78909C, "HG / gap", group = gS)
+colQQ      = input.color(#546E7A, "QQQ open / close", group = gS)
+
+colZone    = color.new(#7E57C2, 94)
+colInner   = color.new(#B39DDB, 97)
+colGap     = color.new(#78909C, 93)
+col13      = colMinor
+col23      = colMinor
+col15      = colMinor
+
+showZone  = input.bool(true, "Fill RI 1 → RI 2", group = gS)
+fillInner = input.bool(false, "Fill VWAP → RI 1", group = gS)
+
+strMajor = input.string("Solid",  "Level line type", options = ["Solid", "Dotted", "Dashed"], group = gS, tooltip = "RI 1, RI 2, DD, Dyn HP/MHP, HP/MHP, HG.")
+widMajor = input.int(2, "Level width",  minval = 1, maxval = 4, group = gS)
+
+styMajor = strMajor == "Dotted" ? line.style_dotted : strMajor == "Dashed" ? line.style_dashed : line.style_solid
+
+// ── Info panel ───────────────────────────────────────────────────────────────
+gI       = "Info panel"
+showInfo = input.bool(true, "Show info panel", group = gI)
+
+gLB      = "Labels"
+showLabs = input.bool(true, "Level labels", group = gLB)
+showRILabs = input.bool(false, "RI ladder labels", group = gLB, tooltip = "Off by default: the ladder is readable on its own and the labels crowd the right edge.")
+labSize  = input.string("small", "Label size", options = ["tiny", "small", "normal", "large"], group = gLB)
+labBkg   = input.color(color.new(#E3E4E9, 100), "Label background", group = gLB, tooltip = "Fully transparent by default, so the label is plain text with no box and no outline. Raise the opacity to bring back a fill; use the eyedropper to match your pane.")
+labOff   = input.int(6, "Label offset (bars)", minval = -10, maxval = 100, group = gLB, tooltip = "Horizontal: bars right of the last bar. Negative values pull the labels left, over the last bars.")
+labSz    = labSize == "tiny" ? size.tiny : labSize == "small" ? size.small : labSize == "normal" ? size.normal : size.large
+labShift = input.int(0, "Label nudge (ticks)", minval = -50, maxval = 50, group = gLB, tooltip = "Vertical: pushes the label text up (positive) or down (negative) from the line by this many ticks.")
+showLabVWAP = input.bool(false, "VWAP",     group = gLB)
+showLab2    = input.bool(false, "RI 2",     group = gLB)
+showLab25   = input.bool(false, "RI 2.5",   group = gLB)
+showLab30   = input.bool(false, "RI 3",     group = gLB)
+showLab40   = input.bool(false, "RI 4",    group = gLB)
+showLab50   = input.bool(false, "RI 5",    group = gLB)
+showLab15   = input.bool(false, "RI 1.5",   group = gLB)
+showLab1    = input.bool(false, "RI 1",     group = gLB)
+showLab23   = input.bool(false, "RI 0.67",  group = gLB)
+showLab13   = input.bool(false, "RI 0.33",  group = gLB)
+showLabLow  = input.bool(true, "Also label the lower half", group = gLB, tooltip = "Mirrors every enabled level below VWAP.")
+showZoneLabs = input.bool(true, "Pivot labels (zones)", group = gLB, tooltip = "Price and role at the inner edge of the nearest bull and bear pocket — the labels Rocket Scooter draws.")
+
+// RI labels follow minimal mode; level labels (DD / Dyn / HP / MHP / HG) do not.
+eLabs = showLabs and not mini
+
+// How far the horizontal levels run past the last bar. They always stop one bar
+// short of the label column, so no level name ever sits on top of its own line.
+ext    = input.int(10, "Extend levels (bars)", minval = 0, maxval = 100, group = gL, tooltip = "How far the horizontal levels run past the last bar. They stop one bar before the label column, so the text is never crossed by a line.")
+labGap = input.int(40, "Label minimum gap (ticks)", minval = 1, maxval = 5000, group = gLB, tooltip = "Two names closer than this get pushed apart. Raise it when rows look cramped, lower it when names drift too far from their line.")
+extBars = math.min(ext, math.max(labOff - 1, 0))
+extMs   = extBars * timeframe.in_seconds() * 1000
+
+// ── Parse the data block for this symbol ─────────────────────────────────────
+fNum(array<string> arr, int idx) =>
+    float out = na
+    if idx >= 0 and idx < array.size(arr)
+        out := str.tonumber(array.get(arr, idx))
+    out
+
+sym   = syminfo.ticker
+isFut = syminfo.type == "futures"
+
+var float dRI   = na
+var float dDDu  = na
+var float dDDl  = na
+var float dDynH = na
+var float dDynM = na
+var float dHP   = na
+var float dMHP  = na
+var float dBLo  = na
+var float dBHi  = na
+var float dBeLo = na
+var float dBeHi = na
+var string famLookup = "—"
+var string dMap      = ""
+var string dChosen   = ""
+var float dEtfOpen   = na
+var float dEtfPrev   = na
+var string dZoneList = ""
+// Zone bounds arrive as raw ETF prices plus the ETF 09:30 open, so the chart
+// scales them with its own open — the same ratio the RS browser extension uses.
+var array<string> zKind = array.new<string>()
+var array<float>  zLo   = array.new<float>()
+var array<float>  zHi   = array.new<float>()
+var bool zScaled = false
+
+// Micros the platform lists but never quotes as their own record: they mirror
+// the parent root, same price and same RI. Match them against it.
+lookSym = sym == "QI" or sym == "SIL" ? "SI" : sym == "QM" ? "CL" : sym == "MQO" ? "GC" : sym
+// Which ETF produced the levels, for the open/close labels (SPY on ES, QQQ on NQ).
+etfName = str.startswith(lookSym, "ES") or str.startswith(lookSym, "MES") ? "SPY" : str.startswith(lookSym, "NQ") or str.startswith(lookSym, "MNQ") ? "QQQ" : str.startswith(lookSym, "YM") or str.startswith(lookSym, "MYM") ? "DIA" : str.startswith(lookSym, "RTY") or str.startswith(lookSym, "M2K") ? "IWM" : str.startswith(lookSym, "GC") or str.startswith(lookSym, "MGC") ? "GLD" : str.startswith(lookSym, "SI") ? "SLV" : str.startswith(lookSym, "CL") ? "USO" : str.startswith(lookSym, "NG") ? "UNG" : str.startswith(lookSym, "VX") ? "UVXY" : "ETF"
+
+if barstate.isfirst
+    parts = str.split(DATA_SRC, ",")
+    if array.size(parts) > 0
+        for i = 0 to array.size(parts) - 1
+            entry = str.replace(str.replace(str.replace(array.get(parts, i), " ", ""), "\n", ""), "\t", "")
+            kv = str.split(entry, "=")
+            if array.size(kv) == 2
+                k = array.get(kv, 0)
+                if str.startswith(lookSym, k) or str.startswith(lookSym, "M" + k)
+                    f = str.split(array.get(kv, 1), "/")
+                    famLookup := k
+                    dRI   := fNum(f, 0)
+                    dDDu  := fNum(f, 1)
+                    dDDl  := fNum(f, 2)
+                    dDynH := fNum(f, 3)
+                    dDynM := fNum(f, 4)
+                    dHP   := fNum(f, 5)
+                    dMHP  := fNum(f, 6)
+                    dBLo  := fNum(f, 7)
+                    dBHi  := fNum(f, 8)
+                    dBeLo := fNum(f, 9)
+                    dBeHi := fNum(f, 10)
+                    dMap  := array.size(f) > 11 ? array.get(f, 11) : ""
+                    dChosen := array.size(f) > 12 ? array.get(f, 12) : ""
+                    dEtfPrev := fNum(f, 15)
+                    dEtfOpen := fNum(f, 16)
+                    dZoneList := array.size(f) > 17 ? array.get(f, 17) : ""
+                    array.clear(zKind)
+                    array.clear(zLo)
+                    array.clear(zHi)
+                    if str.length(dZoneList) > 0
+                        zScaled := not na(dEtfOpen) and dEtfOpen > 0
+                        array<string> zItems = str.split(dZoneList, "|")
+                        for zi = 0 to array.size(zItems) - 1
+                            string zIt = array.get(zItems, zi)
+                            int zColon = str.pos(zIt, ":")
+                            if zColon > 0
+                                string zRange = str.substring(zIt, zColon + 1, str.length(zIt))
+                                int zDash = str.pos(zRange, "-")
+                                if zDash > 0
+                                    float zl = str.tonumber(str.substring(zRange, 0, zDash))
+                                    float zh = str.tonumber(str.substring(zRange, zDash + 1, str.length(zRange)))
+                                    if not na(zl) and not na(zh) and zh > zl and zl > 0
+                                        array.push(zKind, str.substring(zIt, 0, zColon))
+                                        array.push(zLo, zl)
+                                        array.push(zHi, zh)
+                    else
+                        zScaled := false
+                        if not na(dBLo) and not na(dBHi) and dBHi > dBLo and dBLo > 0
+                            array.push(zKind, "BULL")
+                            array.push(zLo, dBLo)
+                            array.push(zHi, dBHi)
+                        if not na(dBeLo) and not na(dBeHi) and dBeHi > dBeLo and dBeLo > 0
+                            array.push(zKind, "BEAR")
+                            array.push(zLo, dBeLo)
+                            array.push(zHi, dBeHi)
+
+    // Sort zones by lower edge once, so adjacent pairs are stable.
+    if array.size(zLo) > 1
+        for si = 1 to array.size(zLo) - 1
+            float keyLo = array.get(zLo, si)
+            float keyHi = array.get(zHi, si)
+            string keyKind = array.get(zKind, si)
+            int sj = si - 1
+            while sj >= 0 and array.get(zLo, sj) > keyLo
+                array.set(zLo, sj + 1, array.get(zLo, sj))
+                array.set(zHi, sj + 1, array.get(zHi, sj))
+                array.set(zKind, sj + 1, array.get(zKind, sj))
+                sj -= 1
+            array.set(zLo, sj + 1, keyLo)
+            array.set(zHi, sj + 1, keyHi)
+            array.set(zKind, sj + 1, keyKind)
+
+ri    = dRI
+hasRI = isFut and not na(ri) and ri > 0
+
+// ── Active contract ──────────────────────────────────────────────────────────
+// The payload has no "active month" field, and the platform's own table just
+// takes the first key of its month map — which for gold and silver is the
+// November contract that is already in delivery. So the chart decides:
+//   · a dated symbol names its month        MGCZ2026  → Z26
+//   · a continuous one (MGC1!) does not, so it takes the month the puller chose
+//     (field 13). Nearest-close is only the fallback for older blocks: Z26 and
+//     H27 can sit 300 points apart, so ordinary drift flips the nearest match.
+// Blocks without the 12th field fall back to ddU/ddL exactly as before.
+pickMonth(string mapStr, string want) =>
+    float px = na
+    string code = ""
+    if str.length(mapStr) > 0
+        array<string> items = str.split(mapStr, "|")
+        for i = 0 to array.size(items) - 1
+            string it = array.get(items, i)
+            int cut = str.pos(it, ":")
+            if cut > 0
+                string c = str.substring(it, 0, cut)
+                float v = str.tonumber(str.substring(it, cut + 1))
+                bool take = not na(v) and (want != "" ? c == want : na(px) or math.abs(v - close) < math.abs(px - close))
+                if take
+                    px := v
+                    code := c
+    [px, code]
+
+string chartMonth = ""
+
+// 1. Continuous series (MNQ1!): TradingView itself says which contract the
+//    series currently maps to. syminfo.current_contract is na otherwise.
+string cc = syminfo.current_contract
+if not na(cc) and str.length(cc) > 5
+    int colon = str.pos(cc, ":")
+    string symPart = na(colon) ? cc : str.substring(cc, colon + 1, str.length(cc))
+    int ccLen = str.length(symPart)
+    if ccLen > 5
+        float ccYear = str.tonumber(str.substring(symPart, ccLen - 4, ccLen))
+        if not na(ccYear)
+            string ccStem = str.substring(symPart, 0, ccLen - 4)
+            if str.length(ccStem) > 0
+                chartMonth := str.substring(ccStem, str.length(ccStem) - 1, str.length(ccStem)) + str.substring(symPart, ccLen - 2, ccLen)
+
+// 2. Outright contract (MNQZ2026): the symbol names its own month.
+if chartMonth == ""
+    int tkLen = str.length(syminfo.ticker)
+    if tkLen > 5 and not str.endswith(syminfo.ticker, "!")
+        float yrNum = str.tonumber(str.substring(syminfo.ticker, tkLen - 4, tkLen))
+        if not na(yrNum)
+            string stem = str.substring(syminfo.ticker, 0, tkLen - 4)
+            if str.length(stem) > 0
+                chartMonth := str.substring(stem, str.length(stem) - 1, str.length(stem)) + str.substring(syminfo.ticker, tkLen - 2, tkLen)
+
+string wantMonth = contractFix != "" ? contractFix : chartMonth != "" ? chartMonth : dChosen
+[ddChosenPx, ddChosen] = pickMonth(dMap, wantMonth)
+float ddBase = ddChosenPx
+if na(ddBase)
+    ddBase := not na(dDDu) and not na(dDDl) ? (dDDu + dDDl) / 2 : na
+if not na(ddBase) and not na(ri)
+    dDDu := math.round((ddBase + ri) / syminfo.mintick) * syminfo.mintick
+    dDDl := math.round((ddBase - ri) / syminfo.mintick) * syminfo.mintick
+string ddTag = ddChosen != "" ? " · " + ddChosen : ""
+
+// ── Globex session clock (New York) ───────────────────────────────────────────
+nyTz  = "America/New_York"
+etMin = hour(time, nyTz) * 60 + minute(time, nyTz)
+isON  = etMin >= 1080 or etMin < 570
+isRTH = etMin >= 570 and etMin < 1020
+
+// Build the trading-day start as a local 18:00 timestamp. This avoids tying
+// the futures session reset to the feed's daily candle boundary (which may be 1am).
+etYear  = year(time, nyTz)
+etMonth = month(time, nyTz)
+etDay   = dayofmonth(time, nyTz)
+globexStart = etMin >= 1080 ? timestamp(nyTz, etYear, etMonth, etDay, 18, 0) : timestamp(nyTz, etYear, etMonth, etDay - 1, 18, 0)
+newGlobexDay = na(globexStart[1]) or globexStart != globexStart[1]
+
+// ── Anchored VWAP ────────────────────────────────────────────────────────────
+anchorTF = switch anchor
+    "Week"  => "1W"
+    "Month" => "1M"
+    => "1D"
+
+newAnchor = anchor == "Session" ? newGlobexDay : timeframe.change(anchorTF)
+vol       = nz(volume)
+
+var float cumPV = 0.0
+var float cumV  = 0.0
+if newAnchor
+    cumPV := 0.0
+    cumV  := 0.0
+cumPV += src * vol
+cumV  += vol
+
+vwapVal = cumV > 0 ? cumPV / cumV : src
+
+// Session-scoped levels and boxes use the same Globex trading-day boundary.
+newDay = newGlobexDay
+
+// Only show the active Globex trading day. Derive its start from the last bar
+// using New York calendar fields so daylight-saving changes are handled locally.
+lbMin   = hour(last_bar_time, nyTz) * 60 + minute(last_bar_time, nyTz)
+lbYear  = year(last_bar_time, nyTz)
+lbMonth = month(last_bar_time, nyTz)
+lbDay   = dayofmonth(last_bar_time, nyTz)
+dayStart = lbMin >= 1080 ? timestamp(nyTz, lbYear, lbMonth, lbDay, 18, 0) : timestamp(nyTz, lbYear, lbMonth, lbDay - 1, 18, 0)
+inDay    = time >= dayStart
+var int zBar = na
+if newDay
+    zBar := bar_index
+
+// ── Session high/low ─────────────────────────────────────────────────────────
+var float sessHi = high
+var float sessLo = low
+if newAnchor
+    sessHi := high
+    sessLo := low
+sessHi := math.max(sessHi, high)
+sessLo := math.min(sessLo, low)
+
+// ── RTH open, prev close, half gap ───────────────────────────────────────────
+var float rthOpen = na
+var int   rthStart = na
+var int   rthBar   = na
+if newDay
+    rthOpen := na
+    rthStart := na
+    rthBar := na
+if isRTH and na(rthOpen)
+    rthOpen := open
+    rthStart := time
+    rthBar := bar_index
+
+
+prevClose = not na(dDDu) and not na(dDDl) ? (dDDu + dDDl) / 2 : na
+halfGap   = not na(prevClose) and not na(rthOpen) ? (prevClose + rthOpen) / 2 : na
+
+// Dyn HP / Dyn MHP = the 17:30 estimated-OI model, projected to the next 09:30
+// open. HP / MHP = the 09:30 options calculation, only valid after the open.
+dynH = not na(dDynH) and dDynH > 0 ? dDynH : na
+dynM = not na(dDynM) and dDynM > 0 ? dDynM : na
+rthH = not na(dHP) and dHP > 0 ? dHP : na
+rthM = not na(dMHP) and dMHP > 0 ? dMHP : na
+
+bool zReady = not zScaled or (not na(dEtfOpen) and dEtfOpen > 0 and not na(rthOpen) and rthOpen > 0)
+var float zKLast = na
+zK = 1.0
+if zScaled and not na(dEtfOpen) and dEtfOpen > 0 and not na(rthOpen) and rthOpen > 0
+    zK := rthOpen / dEtfOpen
+    zKLast := zK
+
+// QQQ levels plotted straight onto the futures chart, same factor as the
+// pockets. Open is today's RTH print at 09:30; close is the previous RTH close.
+qqqOpenL  = zScaled and zReady ? rthOpen : na
+// Close is prior RTH close in futures terms. Before the new open, reuse the
+// last session's factor (or the futures/ETF close ratio on a cold start), so
+// the line stays on the chart overnight and in pre-market.
+float zKUse = zReady and zScaled ? zK : not na(zKLast) ? zKLast : (not na(prevClose) and not na(dEtfPrev) and dEtfPrev > 0 ? prevClose / dEtfPrev : na)
+qqqCloseL = not na(zKUse) and not na(dEtfPrev) and dEtfPrev > 0 ? dEtfPrev * zKUse : na
+qqqHG     = not na(qqqOpenL) and not na(qqqCloseL) ? (qqqOpenL + qqqCloseL) / 2 : na
+hgLevel   = not na(qqqHG) ? qqqHG : halfGap
+
+// ── VARIS levels ─────────────────────────────────────────────────────────────
+unit = hasRI ? mult1 * ri : na
+r13u = hasRI and show13 ? vwapVal + f13 * ri : na
+r13l = hasRI and show13 ? vwapVal - f13 * ri : na
+r23u = hasRI and show23 ? vwapVal + f23 * ri : na
+r23l = hasRI and show23 ? vwapVal - f23 * ri : na
+r15u = hasRI and show15 ? vwapVal + f15 * unit : na
+r15l = hasRI and show15 ? vwapVal - f15 * unit : na
+r1u  = hasRI ? vwapVal + unit : na
+r1l  = hasRI ? vwapVal - unit : na
+r2u  = hasRI ? vwapVal + mult2 * ri : na
+r2l  = hasRI ? vwapVal - mult2 * ri : na
+r25u = hasRI and show25 ? vwapVal + f25 * unit : na
+r25l = hasRI and show25 ? vwapVal - f25 * unit : na
+r30u = hasRI and show30 ? vwapVal + f30 * unit : na
+r30l = hasRI and show30 ? vwapVal - f30 * unit : na
+r40u = hasRI and show40 ? vwapVal + f40 * unit : na
+r40l = hasRI and show40 ? vwapVal - f40 * unit : na
+r50u = hasRI and show50 ? vwapVal + f50 * unit : na
+r50l = hasRI and show50 ? vwapVal - f50 * unit : na
+
+// ── Horizontal levels as line objects ────────────────────────────────────────
+// plot() cannot render dashed or dotted lines and its style cannot be an input,
+// so every horizontal level is a line object. Style and width come from settings.
+// RI rungs track VWAP, so they must be plots: a line object is a straight
+// segment and would freeze the level at its creation-time value. plot() cannot
+// do dashed lines, so the minors use style_circles, which reads as dotted.
+pv   = plot(showVW and (hasRI or vwOnly) and inDay ? vwapVal : na, "VWAP", color = colVwap, linewidth = 2, style = plot.style_linebr, display = display.pane)
+p13u = plot(inDay ? r13u : na, "RI 1/3 upper", color = col13, linewidth = 1, linestyle = plot.linestyle_dotted, style = plot.style_linebr, display = display.pane)
+p13l = plot(inDay ? r13l : na, "RI 1/3 lower", color = col13, linewidth = 1, linestyle = plot.linestyle_dotted, style = plot.style_linebr, display = display.pane)
+p23u = plot(inDay ? r23u : na, "RI 2/3 upper", color = col23, linewidth = 1, linestyle = plot.linestyle_dotted, style = plot.style_linebr, display = display.pane)
+p23l = plot(inDay ? r23l : na, "RI 2/3 lower", color = col23, linewidth = 1, linestyle = plot.linestyle_dotted, style = plot.style_linebr, display = display.pane)
+p15u = plot(inDay ? r15u : na, "RI 1.5 upper", color = col15, linewidth = 1, linestyle = plot.linestyle_dotted, style = plot.style_linebr, display = display.pane)
+p15l = plot(inDay ? r15l : na, "RI 1.5 lower", color = col15, linewidth = 1, linestyle = plot.linestyle_dotted, style = plot.style_linebr, display = display.pane)
+p25u = plot(inDay ? r25u : na, "RI 2.5 upper", color = colRI25, linewidth = 1, linestyle = plot.linestyle_dotted, style = plot.style_linebr, display = display.pane)
+p25l = plot(inDay ? r25l : na, "RI 2.5 lower", color = colRI25, linewidth = 1, linestyle = plot.linestyle_dotted, style = plot.style_linebr, display = display.pane)
+p30u = plot(inDay ? r30u : na, "RI 3 upper",   color = colRI3,  linewidth = 1, linestyle = plot.linestyle_dotted, style = plot.style_linebr, display = display.pane)
+p30l = plot(inDay ? r30l : na, "RI 3 lower",   color = colRI3,  linewidth = 1, linestyle = plot.linestyle_dotted, style = plot.style_linebr, display = display.pane)
+p40u = plot(inDay ? r40u : na, "RI 4 upper",   color = colRI4,  linewidth = 1, linestyle = plot.linestyle_dotted, style = plot.style_linebr, display = display.pane)
+p40l = plot(inDay ? r40l : na, "RI 4 lower",   color = colRI4,  linewidth = 1, linestyle = plot.linestyle_dotted, style = plot.style_linebr, display = display.pane)
+p50u = plot(inDay ? r50u : na, "RI 5 upper",   color = colRI5,  linewidth = 1, linestyle = plot.linestyle_dotted, style = plot.style_linebr, display = display.pane)
+p50l = plot(inDay ? r50l : na, "RI 5 lower",   color = colRI5,  linewidth = 1, linestyle = plot.linestyle_dotted, style = plot.style_linebr, display = display.pane)
+p1u  = plot(inDay ? r1u : na, "RI 1 upper", color = colRI1, linewidth = 1, style = plot.style_linebr, display = display.pane)
+p1l  = plot(inDay ? r1l : na, "RI 1 lower", color = colRI1, linewidth = 1, style = plot.style_linebr, display = display.pane)
+p2u  = plot(inDay ? r2u : na, "RI 2 upper", color = colRI2, linewidth = 1, style = plot.style_linebr, display = display.pane)
+p2l  = plot(inDay ? r2l : na, "RI 2 lower", color = colRI2, linewidth = 1, style = plot.style_linebr, display = display.pane)
+
+fill(p1u, p2u, color = showZone ? colZone : na, title = "Upper zone")
+fill(p1l, p2l, color = showZone ? colZone : na, title = "Lower zone")
+
+// DD / Dyn HP / Dyn MHP / HP / MHP / HG are flat for the session, so they stay
+// line objects where dotted and dashed are possible.
+var line lnDDu = na
+var line lnDDl = na
+var line lnDyH = na
+var line lnDyM = na
+var line lnRtH = na
+var line lnRtM = na
+var line lnHG  = na
+var line lnQQC = na
+var line lnQQO = na
+
+if newDay
+    if not na(lnDDu)
+        line.delete(lnDDu)
+        lnDDu := na
+    if not na(lnDDl)
+        line.delete(lnDDl)
+        lnDDl := na
+    if not na(lnDyH)
+        line.delete(lnDyH)
+        lnDyH := na
+    if not na(lnDyM)
+        line.delete(lnDyM)
+        lnDyM := na
+    if not na(lnRtH)
+        line.delete(lnRtH)
+        lnRtH := na
+    if not na(lnRtM)
+        line.delete(lnRtM)
+        lnRtM := na
+    if not na(lnHG)
+        line.delete(lnHG)
+        lnHG := na
+    if not na(lnQQC)
+        line.delete(lnQQC)
+        lnQQC := na
+    if not na(lnQQO)
+        line.delete(lnQQO)
+        lnQQO := na
+
+if na(eDD ? dDDu : na) or not inDay
+    if not na(lnDDu)
+        line.delete(lnDDu)
+        lnDDu := na
+else if na(lnDDu)
+    lnDDu := line.new(dayStart, dDDu, time + extMs, dDDu, xloc = xloc.bar_time, color = colDD, width = widMajor)
+    line.set_style(lnDDu, styMajor)
+else
+    line.set_y1(lnDDu, dDDu)
+    line.set_y2(lnDDu, dDDu)
+    line.set_x2(lnDDu, time + extMs)
+
+if na(eDD ? dDDl : na) or not inDay
+    if not na(lnDDl)
+        line.delete(lnDDl)
+        lnDDl := na
+else if na(lnDDl)
+    lnDDl := line.new(dayStart, dDDl, time + extMs, dDDl, xloc = xloc.bar_time, color = colDD, width = widMajor)
+    line.set_style(lnDDl, styMajor)
+else
+    line.set_y1(lnDDl, dDDl)
+    line.set_y2(lnDDl, dDDl)
+    line.set_x2(lnDDl, time + extMs)
+
+if na(eHP ? dynH : na) or not inDay
+    if not na(lnDyH)
+        line.delete(lnDyH)
+        lnDyH := na
+else if na(lnDyH)
+    lnDyH := line.new(dayStart, dynH, time + extMs, dynH, xloc = xloc.bar_time, color = colHP, width = widMajor)
+    line.set_style(lnDyH, styMajor)
+else
+    line.set_y1(lnDyH, dynH)
+    line.set_y2(lnDyH, dynH)
+    line.set_x2(lnDyH, time + extMs)
+
+if na(eMHP ? dynM : na) or not inDay
+    if not na(lnDyM)
+        line.delete(lnDyM)
+        lnDyM := na
+else if na(lnDyM)
+    lnDyM := line.new(dayStart, dynM, time + extMs, dynM, xloc = xloc.bar_time, color = colMHP, width = widMajor)
+    line.set_style(lnDyM, styMajor)
+else
+    line.set_y1(lnDyM, dynM)
+    line.set_y2(lnDyM, dynM)
+    line.set_x2(lnDyM, time + extMs)
+
+if na(eRTH and isRTH ? rthH : na) or not inDay or na(rthStart)
+    if not na(lnRtH)
+        line.delete(lnRtH)
+        lnRtH := na
+else if na(lnRtH)
+    lnRtH := line.new(rthStart, rthH, time + extMs, rthH, xloc = xloc.bar_time, color = colHP_RTH, width = widMajor)
+    line.set_style(lnRtH, styMajor)
+else
+    line.set_y1(lnRtH, rthH)
+    line.set_y2(lnRtH, rthH)
+    line.set_x2(lnRtH, time + extMs)
+
+if na(eRTH and isRTH ? rthM : na) or not inDay or na(rthStart)
+    if not na(lnRtM)
+        line.delete(lnRtM)
+        lnRtM := na
+else if na(lnRtM)
+    lnRtM := line.new(rthStart, rthM, time + extMs, rthM, xloc = xloc.bar_time, color = colMHP_RTH, width = widMajor)
+    line.set_style(lnRtM, styMajor)
+else
+    line.set_y1(lnRtM, rthM)
+    line.set_y2(lnRtM, rthM)
+    line.set_x2(lnRtM, time + extMs)
+
+if na(eHG and isRTH ? hgLevel : na) or not inDay or na(rthStart)
+    if not na(lnHG)
+        line.delete(lnHG)
+        lnHG := na
+else if na(lnHG)
+    lnHG := line.new(rthStart, hgLevel, time + extMs, hgLevel, xloc = xloc.bar_time, color = colHG, width = widMajor)
+    line.set_style(lnHG, styMajor)
+else
+    line.set_y1(lnHG, hgLevel)
+    line.set_y2(lnHG, hgLevel)
+    line.set_x2(lnHG, time + extMs)
+
+if na(eQQ ? qqqCloseL : na) or not inDay
+    if not na(lnQQC)
+        line.delete(lnQQC)
+        lnQQC := na
+else if na(lnQQC)
+    lnQQC := line.new(dayStart, qqqCloseL, time + extMs, qqqCloseL, xloc = xloc.bar_time, color = colQQ, width = widMajor)
+    line.set_style(lnQQC, styMajor)
+else
+    line.set_y1(lnQQC, qqqCloseL)
+    line.set_y2(lnQQC, qqqCloseL)
+    line.set_x2(lnQQC, time + extMs)
+
+if na(eQQ ? qqqOpenL : na) or not inDay or na(rthStart)
+    if not na(lnQQO)
+        line.delete(lnQQO)
+        lnQQO := na
+else if na(lnQQO)
+    lnQQO := line.new(rthStart, qqqOpenL, time + extMs, qqqOpenL, xloc = xloc.bar_time, color = colQQ, width = widMajor)
+    line.set_style(lnQQO, line.style_dashed)
+else
+    line.set_y1(lnQQO, qqqOpenL)
+    line.set_y2(lnQQO, qqqOpenL)
+    line.set_x2(lnQQO, time + extMs)
+
+// Price-scale tags for the flat levels.
+plot(eDD and not na(dDDu) ? dDDu : na, "DD upper price", color = colDD,  display = display.price_scale)
+plot(eDD and not na(dDDl) ? dDDl : na, "DD lower price", color = colDD,  display = display.price_scale)
+plot(eHP and not na(dynH) ? dynH : na, "Dyn HP price",  color = colHP,  display = display.price_scale)
+plot(eMHP and not na(dynM) ? dynM : na, "Dyn MHP price", color = colMHP, display = display.price_scale)
+plot(eRTH and isRTH and not na(rthH) ? rthH : na, "HP price",  color = colHP_RTH,  display = display.price_scale)
+plot(eRTH and isRTH and not na(rthM) ? rthM : na, "MHP price", color = colMHP_RTH, display = display.price_scale)
+
+// ── Shaded zones (boxes, session-scoped) ────────────────────────────────────
+var array<line> zBr = array.new<line>()
+
+if newDay
+
+if eZones and inDay and zReady and array.size(zKind) > 0
+    float bestB = 1e20
+    float bestS = 1e20
+    float bLoB = na
+    float bHiB = na
+    float sLoB = na
+    float sHiB = na
+    for bi = 0 to array.size(zKind) - 1
+        float zl = array.get(zLo, bi) * zK
+        float zh = array.get(zHi, bi) * zK
+        float d = close < zl ? zl - close : close > zh ? close - zh : 0
+        if array.get(zKind, bi) == "BEAR"
+            if d < bestS
+                bestS := d
+                sLoB := zl
+                sHiB := zh
+        else if d < bestB
+            bestB := d
+            bLoB := zl
+            bHiB := zh
+// ── Level labels ─────────────────────────────────────────────────────────────
+mkLab(int x, float y, string t, color c) =>
+    label l = label.new(x, y + labShift * syminfo.mintick, t, xloc = xloc.bar_index, style = label.style_label_left, color = labBkg, textcolor = c, size = labSz)
+    label.set_text_formatting(l, text.format_none)
+    l
+
+mkLabB(int x, float y, string t, color c) =>
+    label l = mkLab(x, y, t, c)
+    label.set_text_formatting(l, text.format_bold)
+    l
+
+// Names are collected first, then placed in one pass so none of them stack.
+var array<float>  lY = array.new<float>()
+var array<string> lT = array.new<string>()
+var array<color>  lC = array.new<color>()
+var array<bool>   lBad = array.new<bool>()
+
+addLab(float y, string t, color c) =>
+    array.push(lY, y)
+    array.push(lT, t)
+    array.push(lC, c)
+    array.push(lBad, false)
+
+addLabB(float y, string t, color c) =>
+    array.push(lY, y)
+    array.push(lT, t)
+    array.push(lC, c)
+    array.push(lBad, true)
+
+
+var array<label> labs = array.new<label>()
+var array<box>   zBx  = array.new<box>()
+
+if barstate.islast
+    if array.size(labs) > 0
+        for i = 0 to array.size(labs) - 1
+            label.delete(array.get(labs, i))
+        array.clear(labs)
+    if array.size(zBr) > 0
+        for bi = 0 to array.size(zBr) - 1
+            line.delete(array.get(zBr, bi))
+        array.clear(zBr)
+    if array.size(zBx) > 0
+        for bi = 0 to array.size(zBx) - 1
+            box.delete(array.get(zBx, bi))
+        array.clear(zBx)
+
+    // Zone sides follow the zone switch only, so turning the pivot labels off
+    // cannot take the zones away with them.
+    if eZones and array.size(zKind) > 0
+        for zi = 0 to array.size(zKind) - 1
+            bool isBear = array.get(zKind, zi) == "BEAR"
+            float zl = array.get(zLo, zi) * zK
+            float zh = array.get(zHi, zi) * zK
+            int zL = na(rthBar) ? (na(zBar) ? bar_index : zBar) : rthBar
+            int zR = bar_index + 1 + extBars
+            // The band makes the zone readable even when its edges sit off the screen.
+            array.push(zBx, box.new(zL, zh, zR, zl, xloc = xloc.bar_index, border_color = color.new(zGrey, 100), bgcolor = color.new(zGrey, 91)))
+            if isBear
+                array.push(zBr, line.new(zL, zh, zR, zh, xloc = xloc.bar_index, color = color.new(zGrey, 10), width = 2))
+                array.push(zBr, line.new(zL, zl, zR, zl, xloc = xloc.bar_index, color = color.new(zGrey, 45), width = 1))
+            else
+                array.push(zBr, line.new(zL, zh, zR, zh, xloc = xloc.bar_index, color = color.new(zGrey, 45), width = 1))
+                array.push(zBr, line.new(zL, zl, zR, zl, xloc = xloc.bar_index, color = color.new(zGrey, 10), width = 2))
+
+    if showLabs
+        x = bar_index + labOff
+        if eLabs and showRILabs and hasRI
+            if showLab50 and show50
+                addLab(r50u, "RI 5", colRI5)
+                if showLabLow
+                    addLab(r50l, "RI -5", colRI5)
+            if showLab40 and show40
+                addLab(r40u, "RI 4", colRI4)
+                if showLabLow
+                    addLab(r40l, "RI -4", colRI4)
+            if showLab30 and show30
+                addLab(r30u, "RI 3", colRI3)
+                if showLabLow
+                    addLab(r30l, "RI -3", colRI3)
+            if showLab25 and show25
+                addLab(r25u, "RI 2.5", colRI25)
+                if showLabLow
+                    addLab(r25l, "RI -2.5", colRI25)
+            if showLab2
+                addLab(r2u, "RI 2", colRI2)
+                if showLabLow
+                    addLab(r2l, "RI -2", colRI2)
+            if showLab15 and show15
+                addLab(r15u, "RI 1.5", col15)
+                if showLabLow
+                    addLab(r15l, "RI -1.5", col15)
+            if showLab1
+                addLab(r1u, "RI 1", colRI1)
+                if showLabLow
+                    addLab(r1l, "RI -1", colRI1)
+            if showLab23 and show23
+                addLab(r23u, "RI 0.67", col23)
+                if showLabLow
+                    addLab(r23l, "RI -0.67", col23)
+            if showLab13 and show13
+                addLab(r13u, "RI 0.33", col13)
+                if showLabLow
+                    addLab(r13l, "RI -0.33", col13)
+        if eLabs and showLabVWAP and showVW
+            addLab(vwapVal, "VWAP", colVwap)
+        if inDay and eDD and not na(dDDu)
+            addLabB(dDDu, "DD Band: " + str.tostring(dDDu, format.mintick) + ddTag, colDD)
+            addLabB(dDDl, "DD Band: " + str.tostring(dDDl, format.mintick) + ddTag, colDD)
+        // One name per level, never two. The 09:30 value takes over once it
+        // exists, and the 17:30 projection is named only while it is the only one.
+        bool hpRth = inDay and eRTH and isRTH and not na(rthH)
+        bool mhRth = inDay and eRTH and isRTH and not na(rthM)
+        if hpRth
+            addLab(rthH, "HP: " + str.tostring(rthH, format.mintick), colHP_RTH)
+        else if inDay and eHP and not na(dynH)
+            addLab(dynH, "Dyn HP: " + str.tostring(dynH, format.mintick), colHP)
+        if mhRth
+            addLabB(rthM, "MHP: " + str.tostring(rthM, format.mintick), colMHP_RTH)
+        else if inDay and eMHP and not na(dynM)
+            addLabB(dynM, "Dyn MHP: " + str.tostring(dynM, format.mintick), colMHP)
+        if inDay and eQQ and not na(qqqCloseL)
+            addLab(qqqCloseL, etfName + " Close: " + str.tostring(qqqCloseL, format.mintick), colQQ)
+        if inDay and eQQ and not na(qqqOpenL)
+            addLab(qqqOpenL, etfName + " Open: " + str.tostring(qqqOpenL, format.mintick), colQQ)
+        if inDay and eHG and isRTH and not na(halfGap)
+            addLabB(hgLevel, "HG: " + str.tostring(hgLevel, format.mintick), colHG)
+        // Only the pair around price is labelled; the sides and the pockets
+        // stay on every zone, so the chart keeps the levels but not 24 tags.
+        if showZoneLabs and eZones and array.size(zKind) > 0
+            float bestB = 1e20
+            float bestS = 1e20
+            float bLo = na
+            float bHi = na
+            float sLo = na
+            float sHi = na
+            for zi = 0 to array.size(zKind) - 1
+                bool isBear = array.get(zKind, zi) == "BEAR"
+                float zl = array.get(zLo, zi) * zK
+                float zh = array.get(zHi, zi) * zK
+                float dist = close < zl ? zl - close : close > zh ? close - zh : 0
+                if isBear
+                    if dist < bestS
+                        bestS := dist
+                        sLo := zl
+                        sHi := zh
+                else if dist < bestB
+                    bestB := dist
+                    bLo := zl
+                    bHi := zh
+            // One line per zone, not two: the pair reads as a single band name.
+            if not na(bHi)
+                addLab(bHi, "Bull H " + str.tostring(bHi, format.mintick), colBull)
+                addLab(bLo, "Bull L " + str.tostring(bLo, format.mintick), colBull)
+            if not na(sHi)
+                addLab(sHi, "Bear H " + str.tostring(sHi, format.mintick), colBear)
+                addLab(sLo, "Bear L " + str.tostring(sLo, format.mintick), colBear)
+            // Every adjacent bull/bear pair is a pocket, marked constantly.
+            if array.size(zLo) > 1
+                for pi = 0 to array.size(zLo) - 2
+                    string lowerK = array.get(zKind, pi)
+                    string upperK = array.get(zKind, pi + 1)
+                    float gLo = array.get(zHi, pi) * zK
+                    float gHi = array.get(zLo, pi + 1) * zK
+                    if upperK != lowerK and gHi > gLo
+                        string pk = upperK == "BULL" and lowerK == "BEAR" ? "LP" : upperK == "BEAR" and lowerK == "BULL" ? "IP" : ""
+                        if pk != ""
+                            color pc = pk == "LP" ? #14B8A6 : #EF5350
+                            int xr = bar_index + 1
+                            int xl = xr - 2
+                            array.push(zBr, line.new(xl, gHi, xr, gHi, xloc = xloc.bar_index, color = pc, width = 2))
+                            array.push(zBr, line.new(xl, gLo, xr, gLo, xloc = xloc.bar_index, color = pc, width = 2))
+                            array.push(zBr, line.new(xr, gHi, xr, gLo, xloc = xloc.bar_index, color = pc, width = 2))
+                            float pY = (gHi + gLo) / 2
+                            array.push(labs, mkLab(xr + 2, pY, pk, pc))
+        // One bracket for the redistribution range: QQQ Open to QQQ Close.
+        // HG sits inside it and needs no marker of its own.
+        if eQQ and not na(qqqOpenL) and not na(qqqCloseL)
+            float rHi = math.max(qqqOpenL, qqqCloseL)
+            float rLo = math.min(qqqOpenL, qqqCloseL)
+            int xrq = bar_index + 1
+            int xlq = xrq - 2
+            array.push(zBr, line.new(xlq, rHi, xrq, rHi, xloc = xloc.bar_index, color = colQQ, width = 2))
+            array.push(zBr, line.new(xlq, rLo, xrq, rLo, xloc = xloc.bar_index, color = colQQ, width = 2))
+            array.push(zBr, line.new(xrq, rHi, xrq, rLo, xloc = xloc.bar_index, color = colQQ, width = 2))
+
+        // Place the names: highest first, then keep a minimum gap between rows.
+        int ln = array.size(lY)
+        if ln > 1
+            for i = 1 to ln - 1
+                float ky = array.get(lY, i)
+                string kt = array.get(lT, i)
+                color kc = array.get(lC, i)
+                bool kb = array.get(lBad, i)
+                int j = i - 1
+                while j >= 0 and array.get(lY, j) < ky
+                    array.set(lY, j + 1, array.get(lY, j))
+                    array.set(lT, j + 1, array.get(lT, j))
+                    array.set(lC, j + 1, array.get(lC, j))
+                    array.set(lBad, j + 1, array.get(lBad, j))
+                    j -= 1
+                array.set(lY, j + 1, ky)
+                array.set(lT, j + 1, kt)
+                array.set(lC, j + 1, kc)
+                array.set(lBad, j + 1, kb)
+            float gap = labGap * syminfo.mintick
+            for i = 1 to ln - 1
+                float want = array.get(lY, i - 1) - gap
+                if array.get(lY, i) > want
+                    array.set(lY, i, want)
+        if ln > 0
+            for i = 0 to ln - 1
+                array.push(labs, array.get(lBad, i) ? mkLabB(x, array.get(lY, i), array.get(lT, i), array.get(lC, i)) : mkLab(x, array.get(lY, i), array.get(lT, i), array.get(lC, i)))
+            array.clear(lY)
+            array.clear(lT)
+            array.clear(lC)
+            array.clear(lBad)
+
+// ── Info panel ───────────────────────────────────────────────────────────────
+var table info = table.new(position.top_right, 1, 5, frame_color = color.new(#90A4AE, 40), frame_width = 1, border_color = color.new(#90A4AE, 40), border_width = 1)
+
+if barstate.islast and showInfo and isFut and (hasRI or useOverride)
+    riTxt  = hasRI ? str.tostring(ri, format.mintick) + "  (" + famLookup + " · " + mapSrc + ")" : "no match in data"
+    posTxt = hasRI ? str.tostring((close - vwapVal) / math.max(ri, syminfo.mintick), "#.00") + " RI" : "—"
+    rngTxt = hasRI ? str.tostring((sessHi - sessLo) / math.max(ri, syminfo.mintick), "#.00") + " RI" : "—"
+    lvlTxt = hasRI and not na(dDDu) ? "DD " + str.tostring(dDDu, format.mintick) + " / " + str.tostring(dDDl, format.mintick) : "—"
+    table.cell(info, 0, 0, "VARIS  " + sym,     text_size = size.tiny, text_color = #1C1C1C, bgcolor = color.new(#FFFFFF, 8))
+    table.cell(info, 0, 1, "RI  " + riTxt,      text_size = size.tiny, text_color = #1C1C1C, bgcolor = color.new(#FFFFFF, 8))
+    table.cell(info, 0, 2, "Δ VWAP  " + posTxt, text_size = size.tiny, text_color = #1C1C1C, bgcolor = color.new(#FFFFFF, 8))
+    table.cell(info, 0, 3, "RANGE  " + rngTxt,  text_size = size.tiny, text_color = #1C1C1C, bgcolor = color.new(#FFFFFF, 8))
+    table.cell(info, 0, 4, lvlTxt,              text_size = size.tiny, text_color = #1C1C1C, bgcolor = color.new(#FFFFFF, 8))
+
+// ── Alerts ───────────────────────────────────────────────────────────────────
+// alert() does NOT consume a plot count, alertcondition() does — and each one
+// costs a slot out of 64. Set these up with "Any alert() function call".
+if ta.crossover(close,  r13u)
+    alert("Varis Bands: Close above RI 1/3 upper", alert.freq_once_per_bar_close)
+if ta.crossunder(close, r13l)
+    alert("Varis Bands: Close below RI 1/3 lower", alert.freq_once_per_bar_close)
+if ta.crossover(close,  r23u)
+    alert("Varis Bands: Close above RI 2/3 upper", alert.freq_once_per_bar_close)
+if ta.crossunder(close, r23l)
+    alert("Varis Bands: Close below RI 2/3 lower", alert.freq_once_per_bar_close)
+if ta.crossover(close,  r15u)
+    alert("Varis Bands: Close above RI 1.5 upper", alert.freq_once_per_bar_close)
+if ta.crossunder(close, r15l)
+    alert("Varis Bands: Close below RI 1.5 lower", alert.freq_once_per_bar_close)
+if ta.crossover(close,  r1u)
+    alert("Varis Bands: Close above RI 1 upper", alert.freq_once_per_bar_close)
+if ta.crossunder(close, r1l)
+    alert("Varis Bands: Close below RI 1 lower", alert.freq_once_per_bar_close)
+if ta.crossover(close,  r2u)
+    alert("Varis Bands: Close above RI 2 upper", alert.freq_once_per_bar_close)
+if ta.crossunder(close, r2l)
+    alert("Varis Bands: Close below RI 2 lower", alert.freq_once_per_bar_close)
+if ta.cross(close, dDDu)
+    alert("Varis Bands: DD upper touch", alert.freq_once_per_bar_close)
+if ta.cross(close, dDDl)
+    alert("Varis Bands: DD lower touch", alert.freq_once_per_bar_close)

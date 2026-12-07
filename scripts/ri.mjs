@@ -10,11 +10,15 @@
 //   node ri.mjs --force     accept a stale session (data date != expected)
 //   node ri.mjs --contracts print the month chosen for each root and why
 //
-// Block format (one entry per symbol, 11 slash-separated fields):
-//   ROOT=ri/ddU/ddL/dynHP/dynMHP/hp/mhp/bullLo/bullHi/bearLo/bearHi[/MONTH:CLOSE|...]
+// Block format (one entry per symbol, 11 base fields, then optional groups):
+//   ROOT=ri/ddU/ddL/dynHP/dynMHP/hp/mhp/bullLo/bullHi/bearLo/bearHi[/MONTH:CLOSE|...][/Z26][/etfHp/etfMhp/etfPrev/etfOpen/zoneList]
 //
-//   The optional 12th field lists every month the platform quoted, so the chart
-//   can re-pick the contract itself: "X26:4128.7|Z26:3881.7|F27:3898.8".
+//   The 12th field lists every month the platform quoted, so the chart can
+//   re-pick the contract itself: "X26:4128.7|Z26:3881.7|F27:3898.8".
+//   The 13th names the month the puller chose. The next three are the raw ETF
+//   HP/MHP and previous close. When the ETF 09:30 open and the liquidity zones
+//   exist, two more follow: that open, and "BULL:642-720|BEAR:544.8-635" in raw
+//   ETF prices. The chart scales those with its own open, like the RS extension.
 //
 //   dynHP / dynMHP  the 17:30 estimated-OI model (dyn-hp, ETF-scaled)
 //   hp / mhp        the 09:30 options calculation, only after the open
@@ -23,6 +27,7 @@
 // Exit codes: 0 ok, 1 unexpected, 2 not logged in, 5 no data, 6 stale refused.
 
 import { chromium } from 'playwright';
+import { liqMap, readToken as readChartingToken, TOKEN_PATH } from './liq.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
@@ -36,6 +41,8 @@ const PROFILE = path.join(ROOT, 'profile');
 const HIST    = path.join(ROOT, 'ri-history');
 const OUT_TXT = path.join(ROOT, 'ri-data.txt');
 const PINE    = path.join(HOME, 'Downloads', 'varis-bands', 'varis_bands.pine');
+// A second copy kept in step for the Vela chart; its code may differ, the block must not.
+const VELA    = path.join(HOME, 'Downloads', 'varis-bands', 'varis_bands_vela.pine');
 
 const APP = 'https://rocket.place/pro-plus/scanner';
 const API = 'https://rocketscooter.com/platform/api/v1';
@@ -75,6 +82,45 @@ const TICKERS_CORE = [
 ];
 
 const stamp = () => new Date().toISOString().replace('T', ' ').slice(0, 19);
+// The socket wants the charting-platform token, not the website token. It
+// expires every few days; the password lives in the macOS Keychain, so this
+// refreshes it silently and the daily run needs no browser.
+function tokenExpiry(t) {
+  try {
+    const p = JSON.parse(Buffer.from(t.split('.')[1], 'base64url').toString());
+    return Number(p.exp) * 1000 || 0;
+  } catch {
+    return 0;
+  }
+}
+
+async function freshChartingToken() {
+  let t = '';
+  try {
+    t = (await fs.readFile(TOKEN_PATH, 'utf8')).trim();
+  } catch {}
+  if (t && tokenExpiry(t) > Date.now() + 60_000) return t;
+  const email = (await fs.readFile(path.join(ROOT, '.charting-email'), 'utf8').catch(() => '')).trim();
+  if (!email) throw new Error('no charting email saved');
+  const password = execFileSync('security', ['find-generic-password', '-s', 'rs-charting', '-w'], { encoding: 'utf8' }).trim();
+  if (!password) throw new Error('no Keychain password');
+  const res = await fetch('https://rocket.place/auth/charting-platform', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, password, key: 'tradingview-i90oklsjhb2yxjfv' }),
+  });
+  if (!res.ok) {
+    const j = await res.json().catch(() => ({}));
+    throw new Error(`charting login ${res.status} ${j.message || ''}`);
+  }
+  const j = await res.json();
+  const nt = j.token || j.access_token || j.accessToken;
+  if (!nt) throw new Error('charting login returned no token');
+  await fs.writeFile(TOKEN_PATH, nt, { mode: 0o600 });
+  log('charting token refreshed');
+  return nt;
+}
+
 const log = (...a) => console.log(`[${stamp()}] ` + format(...a));
 
 // ── time helpers (America/New_York) ─────────────────────────────────────────
@@ -284,7 +330,7 @@ function dynFrom(records) {
 
 // ── block building (pure, no network) ───────────────────────────────────────
 
-function buildEntries(rows, dynBy = {}, hpaBy = {}) {
+function buildEntries(rows, dynBy = {}, hpaBy = {}, zoneBy = {}) {
   const out = [];
   const seen = new Set();
 
@@ -328,6 +374,15 @@ function buildEntries(rows, dynBy = {}, hpaBy = {}) {
     const fields = [ri, ddU, ddL, dynHP, dynMHP, hp, mhp, 0, 0, 0, 0];
     if (map) fields.push(map);
     if (row.month) fields.push(row.month);
+    // raw ETF values, so the chart can re-anchor HP/MHP to the 09:30 open
+    const opt0 = hpaBy?.[ETF_MAP[root]];
+    fields.push(opt0 ? opt0.hp : 0, opt0 ? opt0.mhp : 0, opt0 ? opt0.prevClose : 0);
+    // 17/18: ETF 09:30 open + raw liquidity zones. Only when both exist,
+    // because Pine scales the bounds by its own open / this ETF open.
+    const zones = zoneBy?.[ETF_MAP[root]];
+    if (zones && opt0 && Number(opt0.open) > 0) {
+      fields.push(Number(opt0.open), zones);
+    }
 
     seen.add(root);
     out.push({ root, month: row.month, fields, map });
@@ -336,8 +391,8 @@ function buildEntries(rows, dynBy = {}, hpaBy = {}) {
   return out.sort((a, b) => (a.root < b.root ? -1 : a.root > b.root ? 1 : 0));
 }
 
-function buildBlock(rows, dynBy = {}, hpaBy = {}) {
-  return buildEntries(rows, dynBy, hpaBy)
+function buildBlock(rows, dynBy = {}, hpaBy = {}, zoneBy = {}) {
+  return buildEntries(rows, dynBy, hpaBy, zoneBy)
     .map((e) => `${e.root}=${e.fields.join('/')}`)
     .join(', ');
 }
@@ -379,8 +434,7 @@ async function ddbands(date, token) {
 }
 
 // Returns 'ok' when the token is accepted, 'auth' when it is not.
-async function probeAuth(token) {
-  try {
+async function probeAuth(token) {  try {
     await api(`/ddbands/${expectedSessionDate()}?tickerList=NQ`, { token });
     return 'ok';
   } catch (e) {
@@ -403,8 +457,10 @@ async function hpaLevels(token, etfs, date, monthlyExp) {
       const hp = Number(j?.man_HP);
       const mhp = Number(j?.man_MHP);
       const prevClose = Number(j?.PrevDayClose);
+      // LastOpen is the ETF print at 09:30: the extension's zone anchor.
+      const open = Number(j?.LastOpen);
       if (j && !j.error && hp > 0 && mhp > 0 && prevClose > 0) {
-        out[etf] = { hp, mhp, prevClose };
+        out[etf] = { hp, mhp, prevClose, open: open > 0 ? open : 0 };
       }
     } catch (e) {
       if (e instanceof AuthError) throw e;
@@ -412,6 +468,67 @@ async function hpaLevels(token, etfs, date, monthlyExp) {
     }
   }
   return out;
+}
+
+// ── liquidity zones (public endpoint, raw ETF prices) ───────────────────────
+
+const MAP_API = 'https://api.rocketscooter.com/rsindicator-api/monthly-map';
+
+// The RS extension draws every monthly-map rectangle, scaled by
+// futures 09:30 open / ETF 09:30 open. The chart knows its own open, so the
+// block carries the raw bounds plus the ETF open and Pine does the scaling.
+// The platform keys the *data* by the prior calendar day; this feed is keyed by
+// the actual RTH date, so the caller passes the session date (data date + 1
+// weekday). The evening pull already belongs to the next session.
+async function monthlyZones(etf, sessionDate) {
+  try {
+    const res = await fetch(`${MAP_API}?symbol=${encodeURIComponent(etf)}&date=${sessionDate}`);
+    if (!res.ok) return '';
+    const list = await res.json();
+    const groups = new Map();
+    for (const it of Array.isArray(list) ? list : []) {
+      if (it?.shape !== 'rectangle' || !it?.params) continue;
+      const title = String(it.title || '').toUpperCase();
+      if (!title.includes('BULL ZONE') && !title.includes('BEAR ZONE')) continue;
+      const lo = Number(it.params.fromPrice);
+      const hi = Number(it.params.toPrice);
+      if (!(hi > lo) || !(lo > 0)) continue;
+      const g = groups.get(it.params.fromTime) ?? [];
+      g.push({ kind: title.includes('BEAR') ? 'BEAR' : 'BULL', lo, hi });
+      groups.set(it.params.fromTime, g);
+    }
+    if (groups.size === 0) return '';
+
+    const etDay = (ms) =>
+      new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit',
+      }).format(new Date(ms));
+
+    let pick = null;
+    for (const [start, zones] of groups) {
+      if (etDay(Number(start)) === sessionDate) { pick = { start: Number(start), zones }; break; }
+    }
+    if (!pick) {
+      for (const [start, zones] of groups) {
+        const s = Number(start);
+        if (etDay(s) <= sessionDate && (!pick || s > pick.start)) pick = { start: s, zones };
+      }
+    }
+    if (!pick) return '';
+    return pick.zones.map((z) => `${z.kind}:${z.lo}-${z.hi}`).join('|');
+  } catch (e) {
+    log('monthly-map %s skipped: %s', etf, e.message);
+    return '';
+  }
+}
+
+// ddbands keys a session by the prior calendar day (it opens at 18:00 ET).
+function nextSessionDate(ymd) {
+  const d = new Date(`${ymd}T00:00:00Z`);
+  do {
+    d.setUTCDate(d.getUTCDate() + 1);
+  } while (d.getUTCDay() === 0 || d.getUTCDay() === 6);
+  return d.toISOString().slice(0, 10);
 }
 
 // ── browser: token only ─────────────────────────────────────────────────────
@@ -548,7 +665,16 @@ async function main() {
       }
     }
 
-    const dynRecords = await api(`/dyn-hp/${date}`, { token });
+    // The Sunday-evening record for Monday's session lives under the raw ET
+    // date, not the weekend-rolled trading date. Fetch both and let the newer
+    // record win.
+    const base = new Date(et.ymd + 'T00:00:00Z');
+    const dynDates = [...new Set([date, ...Array.from({ length: 4 }, (_, i) => {
+      const d = new Date(base);
+      d.setUTCDate(d.getUTCDate() - i);
+      return d.toISOString().slice(0, 10);
+    })])].sort();
+    const dynRecords = (await Promise.all(dynDates.map((d) => api(`/dyn-hp/${d}`, { token })))).flat();
     const dynBy = dynFrom(dynRecords);
     log('dyn-hp %s: %d ETFs', date, Object.keys(dynBy).length);
 
@@ -566,6 +692,7 @@ async function main() {
     }
 
     let hpaBy = {};
+    let zoneBy = {};
     let hpaSource = null;
     if (isOptionsWindow(et) && date === expected) {
       const etfs = [...new Set(rows.map((r) => ETF_MAP[r.root]).filter(Boolean))];
@@ -574,12 +701,49 @@ async function main() {
       const n = Object.keys(hpaBy).length;
       if (n) hpaSource = date;
       log('hpa %s: %d/%d ETFs (exp %s)', date, n, etfs.length, exp);
+      const sessionDate = nextSessionDate(date);
+      // The liquidity map socket is the source the RS chart uses: its zones are
+      // shifted from monthly-map and it carries that session's ETF open.
+      let liqToken = '';
+      try {
+        liqToken = await freshChartingToken();
+      } catch (e) {
+        log('charting token unavailable: %s', e.message);
+        liqToken = readChartingToken();
+      }
+      const liqBy = {};
+      if (liqToken) {
+        const liqPairs = await Promise.all(
+          etfs.map(async (etf) => {
+            try {
+              return [etf, await liqMap(etf, liqToken, 12000)];
+            } catch {
+              return [etf, null];
+            }
+          })
+        );
+        for (const [etf, m] of liqPairs) if (m) liqBy[etf] = m;
+        log('liqmap %s: %d/%d ETFs', date, Object.keys(liqBy).length, etfs.length);
+      }
+      for (const etf of etfs) {
+        const m = liqBy[etf];
+        if (m && m.zones.length) {
+          zoneBy[etf] = m.zones.map((z) => `${z.kind}:${z.lo}-${z.hi}`).join('|');
+          if (m.hp > 0 && m.mhp > 0 && m.prevClose > 0) {
+            hpaBy[etf] = { hp: m.hp, mhp: m.mhp, prevClose: m.prevClose, open: m.open };
+          }
+          continue;
+        }
+        const zones = await monthlyZones(etf, sessionDate);
+        if (zones && Number(hpaBy[etf]?.open) > 0) zoneBy[etf] = zones;
+      }
+      log('zones %s: %d/%d ETFs', date, Object.keys(zoneBy).length, etfs.length);
     } else {
       log('hpa skipped — outside 09:35–17:00 ET on a weekday, or data is not for the open session');
     }
 
-    const entries = buildEntries(rows, dynBy, hpaBy);
-    const block = buildBlock(rows, dynBy, hpaBy);
+    const entries = buildEntries(rows, dynBy, hpaBy, zoneBy);
+    const block = buildBlock(rows, dynBy, hpaBy, zoneBy);
 
     await fs.writeFile(OUT_TXT, block + '\n');
     await fs.writeFile(
@@ -608,6 +772,18 @@ async function main() {
       }
     } catch (e) {
       log('Pine patch skipped: %s', e.message);
+    }
+
+    // The Vela copy has its own (older, proven) code; only the data line syncs.
+    try {
+      const vsrc = await fs.readFile(VELA, 'utf8');
+      const vre = /(RI_DATA\s*=\s*")([^"]*)(")/;
+      if (vre.test(vsrc)) {
+        await fs.writeFile(VELA, vsrc.replace(vre, (_m, a, _o, b) => a + block + b));
+        log('vela copy patched');
+      }
+    } catch {
+      // no Vela copy on this machine: nothing to sync
     }
 
     let copied = false;
