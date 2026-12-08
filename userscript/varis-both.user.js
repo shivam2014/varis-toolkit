@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         VARIS one-tap
 // @namespace    varis-bands
-// @version      6.9
+// @version      7.0
 // @description  Pulls the Rocket Scooter block and writes it into the VARIS indicator on TradingView
 // @match        https://rocket.place/pro-plus/*
 // @match        https://www.tradingview.com/*
@@ -16,14 +16,16 @@
 // Same sources and arithmetic as ~/varis-ri/ri.mjs, but in the page:
 //   - auth token from localStorage.token (minted by the app on load)
 //   - ddbands + dyn-hp from rocketscooter.com (CORS is open)
-//   - no hpa: the 09:30 options calc needs a POST per ETF and is only valid
-//     while the US session is open. On the phone hp/mhp stay 0; run ri.mjs on
-//     the desktop for those.
+//   - hpa (09:30 options book) is posted per ETF while the US session is open,
+//     so HP/MHP fill on the phone too
 //   - liquidity zones come from the public monthly-map feed (one GET per ETF),
 //     kept in raw ETF prices; field 17 carries that session's ETF 09:30 open so
 //     the chart scales them with its own open, like the RS extension.
 //   - the contract month is chosen by expiry, not by the map order, and every
 //     quoted month rides along in field 12 so the chart can re-pick by price
+//   - the block is 18 fields: 11 numbers, month map, chosen month, etfHp,
+//     etfMhp, etfPrev, etfOpen, zone list. Every field is carried through the
+//     per-day merge, so the clipboard block matches what Apply writes.
 //   - the per-day localStorage record merges field by field, so a later run
 //     never loses fields an earlier run filled in.
 
@@ -433,15 +435,16 @@
       }
 
       const map = (row.months || []).map(function (m) { return m.code + ':' + m.px; }).join('|');
+      // Always 18 fields, so a missing value never shifts the ones after it.
       const fields = [ri, ddU, ddL, dynHP, dynMHP, hp, mhp, 0, 0, 0, 0];
-      if (map) fields.push(map);
-      if (row.month) fields.push(row.month);
+      fields.push(map);
+      fields.push(row.month || '');
       // raw ETF values, so the chart can re-anchor HP/MHP to the 09:30 open
       const opt0 = hpaBy[ETF_MAP[row.root]];
       fields.push(opt0 ? opt0.hp : 0, opt0 ? opt0.mhp : 0, opt0 ? opt0.prevClose : 0);
       // ETF 09:30 open + raw zone bounds; Pine scales them with its own open
       const z = zoneBy[ETF_MAP[row.root]];
-      if (z && opt0 && Number(opt0.open) > 0) fields.push(Number(opt0.open), z);
+      fields.push(opt0 && Number(opt0.open) > 0 ? Number(opt0.open) : 0, z || '');
 
       seen.add(row.root);
       out.push({ root: row.root, fields: fields });
@@ -451,15 +454,23 @@
   }
 
   // Keep every field an earlier run filled in; newer non-zero values win.
+  // All 18 slots are kept, so the clipboard block carries the month, the ETF
+  // row and the zone list exactly like the Apply path.
   function mergeFields(prev, next) {
+    const p = prev || [];
+    const n = next || [];
+    const num = (i) => {
+      const after = n[i] !== undefined ? String(n[i]) : '0';
+      const before = p[i] !== undefined ? String(p[i]) : '0';
+      return Number(after) ? after : (Number(before) ? before : '0');
+    };
+    const str = (i) => (n[i] ? String(n[i]) : (p[i] ? String(p[i]) : ''));
     const out = [];
-    for (let i = 0; i < 11; i++) {
-      const before = (prev && prev[i] !== undefined ? String(prev[i]) : '0');
-      const after = (next && next[i] !== undefined ? String(next[i]) : '0');
-      out.push(Number(after) ? after : (Number(before) ? before : '0'));
-    }
-    const map = (next && next[11]) || (prev && prev[11]) || '';
-    if (map) out.push(map);
+    for (let i = 0; i <= 10; i++) out.push(num(i));
+    out.push(str(11));                 // month map
+    out.push(str(12));                 // chosen contract month
+    for (let i = 13; i <= 16; i++) out.push(num(i));
+    out.push(str(17));                 // raw zone list
     return out;
   }
 
@@ -467,13 +478,12 @@
     return Object.keys(fieldsByRoot)
       .sort()
       .map((root) => {
-        const raw = fieldsByRoot[root];
-        const numeric = raw.slice(0, 11).map((v) => String(Number(v) || 0));
-        const map = raw[11] !== undefined ? String(raw[11]) : '';
-        const chosen = raw[12] !== undefined ? String(raw[12]) : '';
-        const f = map ? numeric.concat(map) : numeric;
-        if (chosen) f.push(chosen);
-        return numeric.some((x) => x !== '0') ? `${root}=${f.join('/')}` : null;
+        const raw = (fieldsByRoot[root] || []).slice();
+        while (raw.length < 18) raw.push('');
+        const f = raw.map((v, i) => (
+          i <= 10 || (i >= 13 && i <= 16) ? String(Number(v) || 0) : String(v == null ? '' : v)
+        ));
+        return f.slice(0, 11).some((x) => x !== '0') ? `${root}=${f.join('/')}` : null;
       })
       .filter(Boolean)
       .join(', ');
@@ -702,7 +712,7 @@
     const head = document.createElement('div');
     head.style.cssText = 'display:flex;align-items:center;gap:8px;margin-bottom:6px;cursor:move;touch-action:none';
     const title = document.createElement('div');
-    title.textContent = 'VARIS one-tap v6.9';
+    title.textContent = 'VARIS one-tap v7.0';
     title.style.cssText = 'font-weight:600;flex:1';
     const closeBtn = document.createElement('button');
     closeBtn.textContent = '×';
