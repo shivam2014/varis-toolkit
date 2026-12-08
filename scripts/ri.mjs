@@ -459,8 +459,12 @@ async function hpaLevels(token, etfs, date, monthlyExp) {
       const prevClose = Number(j?.PrevDayClose);
       // LastOpen is the ETF print at 09:30: the extension's zone anchor.
       const open = Number(j?.LastOpen);
-      if (j && !j.error && hp > 0 && mhp > 0 && prevClose > 0) {
-        out[etf] = { hp, mhp, prevClose, open: open > 0 ? open : 0 };
+      // HP and MHP publish independently: UNG often ships MHP with no HP.
+      // Keep whichever exists instead of dropping the ETF and its zones.
+      if (j && !j.error && prevClose > 0 && (hp > 0 || mhp > 0)) {
+        out[etf] = { hp: hp > 0 ? hp : 0, mhp: mhp > 0 ? mhp : 0, prevClose, open: open > 0 ? open : 0 };
+      } else {
+        log('hpa %s empty: %s', etf, (j && j.error) ? j.error : `hp=${j?.man_HP} mhp=${j?.man_MHP} prev=${j?.PrevDayClose}`);
       }
     } catch (e) {
       if (e instanceof AuthError) throw e;
@@ -735,9 +739,17 @@ async function main() {
           continue;
         }
         const zones = await monthlyZones(etf, sessionDate);
-        if (zones && Number(hpaBy[etf]?.open) > 0) zoneBy[etf] = zones;
+        // The open can come from either source; the socket entry often has it
+        // even when its zone list is empty.
+        const openNow = Number(hpaBy[etf]?.open) || Number(m?.open) || 0;
+        if (openNow > 0) {
+          if (hpaBy[etf]) hpaBy[etf].open = openNow;
+          else if (Number(m?.prevClose) > 0) hpaBy[etf] = { hp: 0, mhp: 0, prevClose: Number(m.prevClose), open: openNow };
+        }
+        if (zones && openNow > 0) zoneBy[etf] = zones;
       }
-      log('zones %s: %d/%d ETFs', date, Object.keys(zoneBy).length, etfs.length);
+      const zMissing = etfs.filter((e) => !zoneBy[e]);
+      log('zones %s: %d/%d ETFs%s', date, Object.keys(zoneBy).length, etfs.length, zMissing.length ? ` (missing ${zMissing.join(', ')})` : '');
     } else {
       log('hpa skipped — outside 09:35–17:00 ET on a weekday, or data is not for the open session');
     }
