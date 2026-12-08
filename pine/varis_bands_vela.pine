@@ -881,16 +881,10 @@ if barstate.islast
                 array.set(lT, j + 1, kt)
                 array.set(lC, j + 1, kc)
                 array.set(lBad, j + 1, kb)
-        // No vertical nudging: a name sits on its own price at every zoom.
-        // Rows within two ticks are the same price, so one row is enough.
+        // No nudging and no hiding: every name is drawn on its own price.
         if ln > 0
-            float tol = 2 * syminfo.mintick
-            float lastY = na
             for i = 0 to ln - 1
-                float yy = array.get(lY, i)
-                if na(lastY) or lastY - yy >= tol
-                    array.push(labs, array.get(lBad, i) ? mkLabB(x, yy, array.get(lT, i), array.get(lC, i)) : mkLab(x, yy, array.get(lT, i), array.get(lC, i)))
-                    lastY := yy
+                array.push(labs, array.get(lBad, i) ? mkLabB(x, array.get(lY, i), array.get(lT, i), array.get(lC, i)) : mkLab(x, array.get(lY, i), array.get(lT, i), array.get(lC, i)))
             array.clear(lY)
             array.clear(lT)
             array.clear(lC)
