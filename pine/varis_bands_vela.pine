@@ -155,6 +155,7 @@ eLabs = showLabs and not mini
 // How far the horizontal levels run past the last bar. They always stop one bar
 // short of the label column, so no level name ever sits on top of its own line.
 ext    = input.int(10, "Extend levels (bars)", minval = 0, maxval = 100, group = gL, tooltip = "How far the horizontal levels run past the last bar. They stop one bar before the label column, so the text is never crossed by a line.")
+brkOff = input.int(2, "Pocket bracket offset (bars)", minval = 0, maxval = 40, group = gLB, tooltip = "Bars right of the last bar where the LP and IP brackets sit. Raise it when candles touch the marks, lower it to keep them near price.")
 extBars = math.min(ext, math.max(labOff - 1, 0))
 extMs   = extBars * timeframe.in_seconds() * 1000
 
@@ -856,7 +857,7 @@ if barstate.islast
                         string pk = upperK == "BULL" and lowerK == "BEAR" ? "LP" : upperK == "BEAR" and lowerK == "BULL" ? "IP" : ""
                         if pk != ""
                             color pc = pk == "LP" ? #14B8A6 : #EF5350
-                            int xr = bar_index + 1
+                            int xr = bar_index + brkOff
                             int xl = xr - 2
                             array.push(zBr, line.new(xl, gHi, xr, gHi, xloc = xloc.bar_index, color = pc, width = 2))
                             array.push(zBr, line.new(xl, gLo, xr, gLo, xloc = xloc.bar_index, color = pc, width = 2))
@@ -868,7 +869,7 @@ if barstate.islast
         if eQQ and not na(qqqOpenL) and not na(qqqCloseL)
             float rHi = math.max(qqqOpenL, qqqCloseL)
             float rLo = math.min(qqqOpenL, qqqCloseL)
-            int xrq = bar_index + 1
+            int xrq = bar_index + brkOff
             int xlq = xrq - 2
             array.push(zBr, line.new(xlq, rHi, xrq, rHi, xloc = xloc.bar_index, color = colQQ, width = 2))
             array.push(zBr, line.new(xlq, rLo, xrq, rLo, xloc = xloc.bar_index, color = colQQ, width = 2))
