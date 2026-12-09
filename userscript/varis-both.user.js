@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         VARIS one-tap
 // @namespace    varis-bands
-// @version      7.0
+// @version      7.1
 // @description  Pulls the Rocket Scooter block and writes it into the VARIS indicator on TradingView
 // @match        https://rocket.place/pro-plus/*
 // @match        https://www.tradingview.com/*
@@ -189,7 +189,7 @@
   async function postHpa(etf, date, exp, token) {
     const body = { symbol: etf.toLowerCase(), filter: 'auto', mode: 'weekly', monthlyExp: exp, date };
     // the big chains (SPY, GLD, SLV) intermittently come back empty; one retry
-    for (let attempt = 0; attempt < 2; attempt++) {
+    for (let attempt = 0; attempt < 3; attempt++) {
       try {
         const r = await fetch('https://rocketscooter.com/platform/api/v1/hpa', {
           method: 'POST',
@@ -198,13 +198,19 @@
         });
         if (r.ok) {
           const j = await r.json();
-          if (j && !j.error && j.man_HP > 0 && j.man_MHP > 0) {
-            return {
-              hp: Number(j.man_HP),
-              mhp: Number(j.man_MHP),
-              prevClose: Number(j.PrevDayClose),
-              open: Number(j.LastOpen) > 0 ? Number(j.LastOpen) : 0,
-            };
+          // HP and MHP publish independently (UNG ships MHP only).
+          if (j && !j.error && (j.man_HP > 0 || j.man_MHP > 0)) {
+            const open = Number(j.LastOpen) > 0 ? Number(j.LastOpen) : 0;
+            // the chart scales with the 09:30 print; at the bell it can lag,
+            // so keep trying before returning an unscalable row
+            if (open > 0 || attempt === 2) {
+              return {
+                hp: Number(j.man_HP) > 0 ? Number(j.man_HP) : 0,
+                mhp: Number(j.man_MHP) > 0 ? Number(j.man_MHP) : 0,
+                prevClose: Number(j.PrevDayClose),
+                open,
+              };
+            }
           }
         }
       } catch (e) {}
@@ -552,7 +558,7 @@
       let hpaBy = {};
       const { mins, ymd } = etParts(now);
       const dow = new Date(ymd + 'T00:00:00Z').getUTCDay();
-      if (mins >= 575 && mins <= 1020 && dow > 0 && dow < 6) {
+      if (mins >= 570 && mins <= 1020 && dow > 0 && dow < 6) {
         const exp = nextMonthlyExp(now);
         const cache = {};
         for (const row of rows) {
@@ -712,7 +718,7 @@
     const head = document.createElement('div');
     head.style.cssText = 'display:flex;align-items:center;gap:8px;margin-bottom:6px;cursor:move;touch-action:none';
     const title = document.createElement('div');
-    title.textContent = 'VARIS one-tap v7.0';
+    title.textContent = 'VARIS one-tap v7.1';
     title.style.cssText = 'font-weight:600;flex:1';
     const closeBtn = document.createElement('button');
     closeBtn.textContent = '×';

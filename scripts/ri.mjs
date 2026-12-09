@@ -55,7 +55,7 @@ const CONTRACTS = process.argv.includes('--contracts');
 // 17:30 ET publication, plus a few minutes of slack before trusting "today".
 const CUTOFF_MINS = 17 * 60 + 35;
 // The 09:30 options calculation is only meaningful while the session is open.
-const HP_OPEN_MINS = 9 * 60 + 35;
+const HP_OPEN_MINS = 9 * 60 + 30; // the 09:30 print is the anchor; retry below covers the first seconds
 const HP_CLOSE_MINS = 17 * 60;
 
 // Internal ddbands codes → TradingView roots.
@@ -443,7 +443,7 @@ async function probeAuth(token) {  try {
   }
 }
 
-async function hpaLevels(token, etfs, date, monthlyExp) {
+async function hpaLevels(token, etfs, date, monthlyExp, allowWait = false) {
   const out = {};
   for (const etf of etfs) {
     try {
@@ -454,11 +454,18 @@ async function hpaLevels(token, etfs, date, monthlyExp) {
         await new Promise((res) => setTimeout(res, 1200));
         j = await api('/hpa', { token, method: 'POST', body });
       }
+      // At the bell the book can answer before the opening print lands. LastOpen
+      // is the anchor the chart scales with, so wait for it instead of shipping
+      // a row that cannot be scaled.
+      let open = Number(j?.LastOpen);
+      for (let wait = 0; allowWait && wait < 2 && !(open > 0); wait++) {
+        await new Promise((res) => setTimeout(res, wait === 0 ? 3000 : 6000));
+        j = await api('/hpa', { token, method: 'POST', body });
+        open = Number(j?.LastOpen);
+      }
       const hp = Number(j?.man_HP);
       const mhp = Number(j?.man_MHP);
       const prevClose = Number(j?.PrevDayClose);
-      // LastOpen is the ETF print at 09:30: the extension's zone anchor.
-      const open = Number(j?.LastOpen);
       // HP and MHP publish independently: UNG often ships MHP with no HP.
       // Keep whichever exists instead of dropping the ETF and its zones.
       if (j && !j.error && prevClose > 0 && (hp > 0 || mhp > 0)) {
@@ -701,7 +708,7 @@ async function main() {
     if (isOptionsWindow(et) && date === expected) {
       const etfs = [...new Set(rows.map((r) => ETF_MAP[r.root]).filter(Boolean))];
       const exp = nextMonthlyExp(now);
-      hpaBy = await hpaLevels(token, etfs, date, exp);
+      hpaBy = await hpaLevels(token, etfs, date, exp, et.mins <= HP_OPEN_MINS + 4);
       const n = Object.keys(hpaBy).length;
       if (n) hpaSource = date;
       log('hpa %s: %d/%d ETFs (exp %s)', date, n, etfs.length, exp);
