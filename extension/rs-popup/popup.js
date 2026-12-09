@@ -239,7 +239,15 @@ function render() {
   if (v1 - v0 < 60000) v1 = v0 + 60000;
 
   const x = (t) => ((t - v0) / Math.max(1, v1 - v0)) * (W - 4) + 2;
-  const y = (v) => Math.max(2, Math.min(PH - 2, mid - (Math.max(-100, Math.min(100, v)) / 100) * (PH / 2 - 4)));
+  // Scale to what is on screen (zero stays centred), so a quiet session still
+  // shows shape instead of three flat lines inside a fixed +-100 box.
+  let maxAbs = 0;
+  for (const p of s) {
+    if (p.t < v0 || p.t > v1) continue;
+    maxAbs = Math.max(maxAbs, Math.abs(p.HG || 0), Math.abs(p.MHP || 0), Math.abs(p.HP || 0));
+  }
+  const yMax = Math.min(100, Math.max(10, Math.ceil(maxAbs / 10) * 10));
+  const y = (v) => Math.max(2, Math.min(PH - 2, mid - (Math.max(-yMax, Math.min(yMax, v)) / yMax) * (PH / 2 - 4)));
   const line = (key) => {
     ctx.strokeStyle = COLORS[key];
     ctx.lineWidth = 1.6;
