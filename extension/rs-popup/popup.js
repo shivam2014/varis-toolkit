@@ -135,6 +135,38 @@ function etTime(t) {
   });
 }
 
+function etOffsetMs(d) {
+  const s = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', timeZoneName: 'longOffset' }).format(d);
+  const m = /GMT([+-])(\d{2}):(\d{2})/.exec(s);
+  if (!m) return -5 * 3600e3;
+  const sign = m[1] === '-' ? -1 : 1;
+  return sign * (Number(m[2]) * 3600e3 + Number(m[3]) * 60e3);
+}
+
+function etStartMs(ymd, hh, mm) {
+  const [Y, M, D] = ymd.split('-').map(Number);
+  const guess = Date.UTC(Y, M - 1, D, hh, mm);
+  return guess - etOffsetMs(new Date(guess));
+}
+
+// The socket keeps sending overnight, so fitting everything squeezes the session
+// into a few pixels. Default to today's 09:30, or the last four hours before it.
+function defaultRange(d0, d1) {
+  const last = new Date(d1);
+  const ymd = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit',
+  }).format(last);
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/New_York', hour: '2-digit', minute: '2-digit', hour12: false,
+  }).formatToParts(last);
+  const mins = (Number(parts.find((x) => x.type === 'hour').value) % 24) * 60
+    + Number(parts.find((x) => x.type === 'minute').value);
+  const bell = etStartMs(ymd, 9, 30);
+  let a = mins >= 570 ? bell : d1 - 4 * 3600e3;
+  a = Math.min(a, d1 - 30 * 60000);
+  return { a: Math.max(d0, a), b: d1 };
+}
+
 function drawAxis(ctx, W, H, AX, v0, v1) {
   const base = H - AX;
   ctx.strokeStyle = '#1e2633';
@@ -196,8 +228,9 @@ function render() {
 
   if (s.length < 2) { drawAxis(ctx, W, H, AX, null, null); return; }
   const d0 = s[0].t, d1 = s[s.length - 1].t;
-  let v0 = view.a == null ? d0 : view.a;
-  let v1 = view.b == null ? d1 : view.b;
+  const def = defaultRange(d0, d1);
+  let v0 = view.a == null ? def.a : view.a;
+  let v1 = view.b == null ? def.b : view.b;
   if (v1 <= v0) { v0 = d0; v1 = d1; }
   const span = Math.max(60000, v1 - v0);
   if (v1 - v0 > d1 - d0) { v0 = d0; v1 = d1; }
@@ -238,21 +271,28 @@ document.querySelectorAll('.seg button').forEach((b) => {
   });
 });
 
-function dataRange() {
+function currentRange() {
   const s = series[keep];
   if (s.length < 2) return null;
-  return { d0: s[0].t, d1: s[s.length - 1].t };
+  const d0 = s[0].t, d1 = s[s.length - 1].t;
+  const def = defaultRange(d0, d1);
+  return {
+    a: view.a == null ? def.a : view.a,
+    b: view.b == null ? def.b : view.b,
+    d0,
+    d1,
+  };
 }
 
 const cvEl = $('c');
 
 cvEl.addEventListener('wheel', (e) => {
-  const r = dataRange();
+  const r = currentRange();
   if (!r) return;
   e.preventDefault();
   const { d0, d1 } = r;
-  let a = view.a == null ? d0 : view.a;
-  let b = view.b == null ? d1 : view.b;
+  let a = r.a;
+  let b = r.b;
   const span = Math.max(60000, b - a);
   const rect = cvEl.getBoundingClientRect();
   const f = Math.max(0, Math.min(1, (e.clientX - rect.left - 2) / Math.max(1, rect.width - 4)));
@@ -268,16 +308,16 @@ cvEl.addEventListener('wheel', (e) => {
 }, { passive: false });
 
 cvEl.addEventListener('mousedown', (e) => {
-  const r = dataRange();
+  const r = currentRange();
   if (!r) return;
-  drag = { x: e.clientX, a: view.a == null ? r.d0 : view.a, b: view.b == null ? r.d1 : view.b };
+  drag = { x: e.clientX, a: r.a, b: r.b };
 });
 
 window.addEventListener('mouseup', () => { drag = null; });
 
 window.addEventListener('mousemove', (e) => {
   if (!drag) return;
-  const r = dataRange();
+  const r = currentRange();
   if (!r) return;
   const rect = cvEl.getBoundingClientRect();
   const pxPerMs = Math.max(1, rect.width - 4) / Math.max(1, drag.b - drag.a);
