@@ -791,23 +791,24 @@ if barstate.islast
         bool mhRth = inDay and eRTH and isRTH and not na(rthM)
         bool hpDyn = inDay and eHP and not na(dynH)
         bool mhDyn = inDay and eMHP and not na(dynM)
-        // When both names sit on the same price, one row carries both. Printing
-        // two rows there simply hid the first under the second.
+        // Every level gets a name. When two names share one price they share a
+        // row, because two rows there just hide the first under the second.
+        bool sameD = hpDyn and mhDyn and math.abs(dynH - dynM) <= syminfo.mintick / 2
+        if sameD
+            addLab(dynH, "Dyn HP / MHP: " + str.tostring(dynH, format.mintick), colHP)
+        else
+            if hpDyn
+                addLab(dynH, "Dyn HP: " + str.tostring(dynH, format.mintick), colHP)
+            if mhDyn
+                addLabB(dynM, "Dyn MHP: " + str.tostring(dynM, format.mintick), colMHP)
         bool sameR = hpRth and mhRth and math.abs(rthH - rthM) <= syminfo.mintick / 2
-        bool sameD = not sameR and not hpRth and not mhRth and hpDyn and mhDyn and math.abs(dynH - dynM) <= syminfo.mintick / 2
         if sameR
             addLab(rthH, "HP / MHP: " + str.tostring(rthH, format.mintick), colHP_RTH)
-        else if sameD
-            addLab(dynH, "Dyn HP / MHP: " + str.tostring(dynH, format.mintick), colHP)
         else
             if hpRth
                 addLab(rthH, "HP: " + str.tostring(rthH, format.mintick), colHP_RTH)
-            else if hpDyn
-                addLab(dynH, "Dyn HP: " + str.tostring(dynH, format.mintick), colHP)
             if mhRth
                 addLabB(rthM, "MHP: " + str.tostring(rthM, format.mintick), colMHP_RTH)
-            else if mhDyn
-                addLabB(dynM, "Dyn MHP: " + str.tostring(dynM, format.mintick), colMHP)
         if inDay and eQQ and not na(qqqCloseL)
             addLab(qqqCloseL, etfName + " Close: " + str.tostring(qqqCloseL, format.mintick), colQQ)
         if inDay and eQQ and not na(qqqOpenL)
