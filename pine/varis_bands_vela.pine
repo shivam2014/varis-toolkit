@@ -155,7 +155,7 @@ eLabs = showLabs and not mini
 // How far the horizontal levels run past the last bar. They always stop one bar
 // short of the label column, so no level name ever sits on top of its own line.
 ext    = input.int(10, "Extend levels (bars)", minval = 0, maxval = 100, group = gL, tooltip = "How far the horizontal levels run past the last bar. They stop one bar before the label column, so the text is never crossed by a line.")
-brkOff = input.int(2, "Pocket bracket offset (bars)", minval = 0, maxval = 40, group = gLB, tooltip = "Bars right of the last bar where the LP and IP brackets sit. Raise it when candles touch the marks, lower it to keep them near price.")
+brkOff = input.int(2, "Pocket bracket offset (bars)", minval = 0, maxval = 500, group = gLB, tooltip = "Bars right of the last bar where the LP and IP brackets sit. Raise it when candles touch the marks; anything past the right margin is clipped by the pane.")
 extBars = math.min(ext, math.max(labOff - 1, 0))
 extMs   = extBars * timeframe.in_seconds() * 1000
 
