@@ -734,7 +734,8 @@ async function main() {
           })
         );
         for (const [etf, m] of liqPairs) if (m) liqBy[etf] = m;
-        log('liqmap %s: %d/%d ETFs', date, Object.keys(liqBy).length, etfs.length);
+        const lMissing = etfs.filter((e) => !liqBy[e]);
+        log('liqmap %s: %d/%d ETFs%s', date, Object.keys(liqBy).length, etfs.length, lMissing.length ? ` (missing ${lMissing.join(', ')})` : '');
       }
       for (const etf of etfs) {
         const m = liqBy[etf];
