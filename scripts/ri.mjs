@@ -752,16 +752,18 @@ async function main() {
       }
       const liqBy = {};
       if (liqToken) {
-        const liqPairs = await Promise.all(
-          etfs.map(async (etf) => {
+        // One socket at a time. The server drops most of a parallel burst, and a
+        // single subscription is dropped now and then, so each ETF gets a retry.
+        for (const etf of etfs) {
+          for (let attempt = 0; attempt < 2; attempt++) {
+            let m = null;
             try {
-              return [etf, await liqMap(etf, liqToken, 12000)];
-            } catch {
-              return [etf, null];
-            }
-          })
-        );
-        for (const [etf, m] of liqPairs) if (m) liqBy[etf] = m;
+              m = await liqMap(etf, liqToken, 12000);
+            } catch { m = null; }
+            if (m) { liqBy[etf] = m; break; }
+            await new Promise((r) => setTimeout(r, 500));
+          }
+        }
         const lMissing = etfs.filter((e) => !liqBy[e]);
         log('liqmap %s: %d/%d ETFs%s', date, Object.keys(liqBy).length, etfs.length, lMissing.length ? ` (missing ${lMissing.join(', ')})` : '');
       }

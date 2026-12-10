@@ -11,7 +11,8 @@
     "live": "node scripts/live.mjs"
   },
   "dependencies": {
-    "playwright": "1.60.0"
+    "playwright": "1.60.0",
+    "ws": "^8.23.2"
   },
   "license": "MIT"
 }

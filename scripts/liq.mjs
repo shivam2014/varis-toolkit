@@ -4,6 +4,12 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import WebSocket from 'ws';
+
+// The socket accepts browser clients only: without a browser user-agent and an
+// Origin it drops the handshake. Node's built-in WebSocket cannot send headers.
+const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
+const ORIGIN = 'https://www.rocketscooter.com';
 
 export const TOKEN_PATH = path.join(os.homedir(), 'varis-ri', '.charting-token');
 
@@ -22,16 +28,18 @@ export async function liqMap(etf, token = readToken(), waitMs = 12000) {
   let requestSent = false;
 
   await new Promise((resolve, reject) => {
-    const ws = new WebSocket('wss://api.rocketscooter.com/rsindicator');
+    const ws = new WebSocket('wss://api.rocketscooter.com/rsindicator', {
+      headers: { 'User-Agent': UA, Origin: ORIGIN },
+    });
     const finish = (err) => {
       clearTimeout(timer);
       try { ws.close(); } catch {}
       err ? reject(err) : resolve();
     };
     const timer = setTimeout(() => finish(), waitMs);
-    ws.onopen = () => ws.send(`hello@rsindicator:${token}`);
-    ws.onmessage = (ev) => {
-      const raw = String(ev.data).trim().replace(/^"|"$/g, '');
+    ws.on('open', () => ws.send(`hello@rsindicator:${token}`));
+    ws.on('message', (data) => {
+      const raw = String(data).trim().replace(/^"|"$/g, '');
       if (!raw || raw.includes('ping') || raw === 'REQ_OK' || raw.startsWith('Subscribed to')) {
         if (raw === 'REQ_OK' && !requestSent) {
           ws.send(`subscribe@rsindicator|${etf}:${token}`);
@@ -50,8 +58,8 @@ export async function liqMap(etf, token = readToken(), waitMs = 12000) {
       if (shapes.some((s) => s.title === 'Bull Zone' || s.title === 'Bear Zone')) {
         setTimeout(() => finish(), 400);
       }
-    };
-    ws.onerror = () => finish(new Error('socket error'));
+    });
+    ws.on('error', () => finish(new Error('socket error')));
   });
 
   if (shapes.length === 0) return null;
