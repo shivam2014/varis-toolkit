@@ -38,7 +38,7 @@
 
   const BTN_ID = 'varis-ri-copy';
   const AUTO_FOR_MS = 120_000;
-  const API = 'https://rocketscooter.com/platform/api/v1';
+  const API = 'https://api.rocketscooter.com/platform/api/v1';
   const CUTOFF_MINS = 17 * 60 + 35; // 17:35 ET, after the 17:30 publication
   const started = Date.now();
 
@@ -191,7 +191,7 @@
     // the big chains (SPY, GLD, SLV) intermittently come back empty; one retry
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
-        const r = await fetch('https://rocketscooter.com/platform/api/v1/hpa', {
+        const r = await fetch('https://api.rocketscooter.com/platform/api/v1/hpa', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
           body: JSON.stringify(body),

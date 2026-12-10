@@ -45,7 +45,7 @@ const PINE    = path.join(HOME, 'Downloads', 'varis-bands', 'varis_bands.pine');
 const VELA    = path.join(HOME, 'Downloads', 'varis-bands', 'varis_bands_vela.pine');
 
 const APP = 'https://rocket.place/pro-plus/scanner';
-const API = 'https://rocketscooter.com/platform/api/v1';
+const API = 'https://api.rocketscooter.com/platform/api/v1';
 
 const LOGIN = process.argv.includes('--login');
 const DEBUG = process.argv.includes('--debug');
@@ -401,25 +401,50 @@ function buildBlock(rows, dynBy = {}, hpaBy = {}, zoneBy = {}) {
 
 class AuthError extends Error {}
 
+function isTransient(e) {
+  const s = String(e?.code || e?.message || '') + ' ' + String(e?.cause?.code || '');
+  return /ECONNRESET|ETIMEDOUT|ECONNREFUSED|EPIPE|UND_ERR|fetch failed|socket hang up/i.test(s);
+}
+
 async function api(pathname, { token, method = 'GET', body } = {}) {
-  const res = await fetch(API + pathname, {
-    method,
-    headers: {
-      Authorization: 'Bearer ' + token,
-      ...(body ? { 'Content-Type': 'application/json' } : {}),
-    },
-    body: body ? JSON.stringify(body) : undefined,
-  });
-  const text = await res.text();
-  if (res.status === 401 || res.status === 403) {
-    throw new AuthError(`${method} ${pathname} → ${res.status} ${text.slice(0, 200)}`);
-  }
-  if (!res.ok) throw new Error(`${method} ${pathname} → ${res.status} ${text.slice(0, 200)}`);
-  if (!text) return null;
-  try {
-    return JSON.parse(text);
-  } catch {
-    throw new Error(`${method} ${pathname} → invalid JSON: ${text.slice(0, 200)}`);
+  const payload = body ? JSON.stringify(body) : undefined;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const res = await fetch(API + pathname, {
+        method,
+        headers: {
+          Authorization: 'Bearer ' + token,
+          ...(body ? { 'Content-Type': 'application/json' } : {}),
+        },
+        body: payload,
+      });
+      const text = await res.text();
+      if (res.status === 401 || res.status === 403) {
+        throw new AuthError(`${method} ${pathname} → ${res.status} ${text.slice(0, 200)}`);
+      }
+      if (!res.ok) {
+        const err = new Error(`${method} ${pathname} → ${res.status} ${text.slice(0, 200)}`);
+        if (attempt < 2 && res.status >= 500) {
+          await new Promise((r) => setTimeout(r, 800 * (attempt + 1)));
+          continue;
+        }
+        throw err;
+      }
+      if (!text) return null;
+      try {
+        return JSON.parse(text);
+      } catch {
+        throw new Error(`${method} ${pathname} → invalid JSON: ${text.slice(0, 200)}`);
+      }
+    } catch (e) {
+      if (e instanceof AuthError) throw e;
+      // Cloudflare resets a burst of parallel TLS connections now and then.
+      if (attempt < 2 && isTransient(e)) {
+        await new Promise((r) => setTimeout(r, 800 * (attempt + 1)));
+        continue;
+      }
+      throw e;
+    }
   }
 }
 
@@ -685,7 +710,10 @@ async function main() {
       d.setUTCDate(d.getUTCDate() - i);
       return d.toISOString().slice(0, 10);
     })])].sort();
-    const dynRecords = (await Promise.all(dynDates.map((d) => api(`/dyn-hp/${d}`, { token })))).flat();
+    const dynRecords = [];
+    for (const d of dynDates) {
+      dynRecords.push(...(await api(`/dyn-hp/${d}`, { token })));
+    }
     const dynBy = dynFrom(dynRecords);
     log('dyn-hp %s: %d ETFs', date, Object.keys(dynBy).length);
 
