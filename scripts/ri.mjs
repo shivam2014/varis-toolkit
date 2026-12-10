@@ -468,9 +468,25 @@ async function probeAuth(token) {  try {
   }
 }
 
+// Run a list through a fixed number of workers. The API resets a big burst, so
+// the limit is deliberately small; it still cuts wall time by 2-3x.
+async function pool(items, limit, fn) {
+  const out = new Array(items.length);
+  let next = 0;
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    for (;;) {
+      const i = next++;
+      if (i >= items.length) return;
+      out[i] = await fn(items[i], i);
+    }
+  });
+  await Promise.all(workers);
+  return out;
+}
+
 async function hpaLevels(token, etfs, date, monthlyExp, allowWait = false) {
   const out = {};
-  for (const etf of etfs) {
+  await pool(etfs, 3, async (etf) => {
     try {
       const body = { symbol: etf.toLowerCase(), filter: 'auto', mode: 'weekly', monthlyExp, date };
       let j = await api('/hpa', { token, method: 'POST', body });
@@ -502,7 +518,7 @@ async function hpaLevels(token, etfs, date, monthlyExp, allowWait = false) {
       if (e instanceof AuthError) throw e;
       log('hpa %s skipped: %s', etf, e.message);
     }
-  }
+  });
   return out;
 }
 
@@ -710,10 +726,8 @@ async function main() {
       d.setUTCDate(d.getUTCDate() - i);
       return d.toISOString().slice(0, 10);
     })])].sort();
-    const dynRecords = [];
-    for (const d of dynDates) {
-      dynRecords.push(...(await api(`/dyn-hp/${d}`, { token })));
-    }
+    const dynLists = await pool(dynDates, 2, (d) => api(`/dyn-hp/${d}`, { token }));
+    const dynRecords = dynLists.flat();
     const dynBy = dynFrom(dynRecords);
     log('dyn-hp %s: %d ETFs', date, Object.keys(dynBy).length);
 
@@ -758,7 +772,7 @@ async function main() {
           for (let attempt = 0; attempt < 2; attempt++) {
             let m = null;
             try {
-              m = await liqMap(etf, liqToken, 12000);
+              m = await liqMap(etf, liqToken, 8000);
             } catch { m = null; }
             if (m) { liqBy[etf] = m; break; }
             await new Promise((r) => setTimeout(r, 500));
