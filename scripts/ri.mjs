@@ -268,13 +268,24 @@ function expiryOf(root, p) {
   return ROLLS_EARLY.has(root) ? lastWeekdayBefore(p.year, p.month) : thirdFriday(p.year, p.month);
 }
 
+// TradingView rolls its continuous index series about eight days before the
+// front contract expires, well before the contract itself stops trading. Match
+// that, or the levels stay a contract behind the chart for the last week.
+const ROLL_EARLY = new Set(['NQ', 'MNQ', 'ES', 'MES', 'YM', 'MYM', 'RTY', 'M2K']);
+const ROLL_DAYS = 8;
+
 function pickFront(root, keys, todayIso) {
   const today = new Date(todayIso + 'T00:00:00Z');
   const parsed = keys.map(monthParts).filter(Boolean)
     .map((p) => ({ ...p, expiry: expiryOf(root, p) }));
   const live = parsed.filter((p) => p.expiry > today).sort((a, b) => a.expiry - b.expiry);
   if (live.length) {
-    return { chosen: live[0], dropped: parsed.filter((p) => p.expiry <= today) };
+    let at = 0;
+    if (ROLL_EARLY.has(root) && live.length > 1) {
+      const days = (live[0].expiry - today) / 86400000;
+      if (days <= ROLL_DAYS) at = 1;
+    }
+    return { chosen: live[at], dropped: parsed.filter((p) => p.expiry <= today) };
   }
   const byDate = [...parsed].sort((a, b) => a.year - b.year || a.month - b.month);
   return { chosen: byDate[byDate.length - 1] ?? null, dropped: [] };
