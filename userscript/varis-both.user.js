@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         VARIS one-tap
 // @namespace    varis-bands
-// @version      7.1
+// @version      7.2
 // @description  Pulls the Rocket Scooter block and writes it into the VARIS indicator on TradingView
 // @match        https://rocket.place/pro-plus/*
 // @match        https://www.tradingview.com/*
@@ -21,8 +21,11 @@
 //   - liquidity zones come from the public monthly-map feed (one GET per ETF),
 //     kept in raw ETF prices; field 17 carries that session's ETF 09:30 open so
 //     the chart scales them with its own open, like the RS extension.
-//   - the contract month is chosen by expiry, not by the map order, and every
-//     quoted month rides along in field 12 so the chart can re-pick by price
+//   - the contract month is chosen by expiry, with index futures rolled eight
+//     days early like TradingView, not by the map order; every quoted month
+//     rides along in field 12 so the chart can re-pick by price
+//   - at the bell the 09:30 book lands up to 09:31:55 ET; the script waits for
+//     LastOpen instead of shipping a block with no HP/MHP and no zones
 //   - the block is 18 fields: 11 numbers, month map, chosen month, etfHp,
 //     etfMhp, etfPrev, etfOpen, zone list. Every field is carried through the
 //     per-day merge, so the clipboard block matches what Apply writes.
@@ -40,6 +43,9 @@
   const AUTO_FOR_MS = 120_000;
   const API = 'https://api.rocketscooter.com/platform/api/v1';
   const CUTOFF_MINS = 17 * 60 + 35; // 17:35 ET, after the 17:30 publication
+  const HP_OPEN_MINS = 9 * 60 + 30; // 09:30 print anchor
+  const HP_CLOSE_MINS = 17 * 60;
+  const HP_BELL_END_SECS = 9 * 3600 + 32 * 60 + 30; // 09:32:30 ET, after the book publishes
   const started = Date.now();
 
   // Internal ddbands code → TradingView root.
@@ -105,13 +111,15 @@
   function etParts(now) {
     const f = new Intl.DateTimeFormat('en-US', {
       timeZone: 'America/New_York', hourCycle: 'h23',
-      year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
+      year: 'numeric', month: '2-digit', day: '2-digit',
+      hour: '2-digit', minute: '2-digit', second: '2-digit',
     }).formatToParts(now);
     const g = (t) => (f.find((p) => p.type === t) || {}).value || '';
     const hour = Number(g('hour'));
     return {
       ymd: `${g('year')}-${g('month')}-${g('day')}`,
       mins: hour * 60 + Number(g('minute')),
+      secs: hour * 3600 + Number(g('minute')) * 60 + Number(g('second') || 0),
     };
   }
 
@@ -132,6 +140,28 @@
     if (expected === ymd) d.setUTCDate(d.getUTCDate() - 1);
     else d.setUTCDate(d.getUTCDate() + 1);
     return d.toISOString().slice(0, 10);
+  }
+
+  function isWeekdayEt(now) {
+    const { ymd } = etParts(now);
+    const dow = new Date(`${ymd}T00:00:00Z`).getUTCDay();
+    return dow > 0 && dow < 6;
+  }
+
+  function inOptionsWindow(now) {
+    const { mins } = etParts(now);
+    return isWeekdayEt(now) && mins >= HP_OPEN_MINS && mins <= HP_CLOSE_MINS;
+  }
+
+  // /hpa is static once the 09:30 book is written, so wait for it at the bell
+  // instead of shipping a block with no HP/MHP and no open anchor for zones.
+  // The platform writes man_HP/man_MHP between 09:30:45 and 09:31:55 ET; give
+  // it through 09:32:30, and only during the first five minutes after the open.
+  function bellDeadline(now) {
+    const { mins, secs } = etParts(now);
+    if (!isWeekdayEt(now) || mins < HP_OPEN_MINS || mins > HP_OPEN_MINS + 5) return 0;
+    if (secs >= HP_BELL_END_SECS) return 0;
+    return now.getTime() + (HP_BELL_END_SECS - secs) * 1000;
   }
 
   // ── tick arithmetic ───────────────────────────────────────────────────────
@@ -186,37 +216,66 @@
     return d.toISOString().slice(0, 10);
   }
 
-  async function postHpa(etf, date, exp, token) {
+  async function askHpa(body, token) {
+    try {
+      const r = await fetch('https://api.rocketscooter.com/platform/api/v1/hpa', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+        body: JSON.stringify(body),
+      });
+      if (!r.ok) return null;
+      const j = await r.json();
+      // HP and MHP publish independently (UNG ships MHP only).
+      if (!j || j.error) return null;
+      const hp = Number(j.man_HP) > 0 ? Number(j.man_HP) : 0;
+      const mhp = Number(j.man_MHP) > 0 ? Number(j.man_MHP) : 0;
+      const prevClose = Number(j.PrevDayClose);
+      if (!(prevClose > 0) || !(hp > 0 || mhp > 0)) return null;
+      return {
+        hp: hp,
+        mhp: mhp,
+        prevClose: prevClose,
+        open: Number(j.LastOpen) > 0 ? Number(j.LastOpen) : 0,
+      };
+    } catch (e) {
+      return null;
+    }
+  }
+
+  async function postHpa(etf, date, exp, token, bellUntil = 0) {
     const body = { symbol: etf.toLowerCase(), filter: 'auto', mode: 'weekly', monthlyExp: exp, date };
     // the big chains (SPY, GLD, SLV) intermittently come back empty; one retry
-    for (let attempt = 0; attempt < 3; attempt++) {
-      try {
-        const r = await fetch('https://api.rocketscooter.com/platform/api/v1/hpa', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
-          body: JSON.stringify(body),
-        });
-        if (r.ok) {
-          const j = await r.json();
-          // HP and MHP publish independently (UNG ships MHP only).
-          if (j && !j.error && (j.man_HP > 0 || j.man_MHP > 0)) {
-            const open = Number(j.LastOpen) > 0 ? Number(j.LastOpen) : 0;
-            // the chart scales with the 09:30 print; at the bell it can lag,
-            // so keep trying before returning an unscalable row
-            if (open > 0 || attempt === 2) {
-              return {
-                hp: Number(j.man_HP) > 0 ? Number(j.man_HP) : 0,
-                mhp: Number(j.man_MHP) > 0 ? Number(j.man_MHP) : 0,
-                prevClose: Number(j.PrevDayClose),
-                open,
-              };
-            }
-          }
-        }
-      } catch (e) {}
+    let row = await askHpa(body, token);
+    if (!row) {
       await new Promise((res) => setTimeout(res, 1200));
+      row = await askHpa(body, token);
     }
-    return null;
+    // At the bell the book can answer before the opening print lands. Poll
+    // until LastOpen is present so HP/MHP and the zones can be scaled.
+    if (bellUntil) {
+      while (Date.now() < bellUntil && (!row || !(row.open > 0))) {
+        const wait = Math.max(1000, Math.min(5000, bellUntil - Date.now()));
+        await new Promise((res) => setTimeout(res, wait));
+        const next = await askHpa(body, token);
+        if (next) row = next;
+      }
+    }
+    return row;
+  }
+
+  async function fetchHpaBy(rows, date, token, now) {
+    const out = {};
+    const exp = nextMonthlyExp(now);
+    const bellUntil = bellDeadline(now);
+    const seen = {};
+    for (const row of rows) {
+      const etf = ETF_MAP[row.root];
+      if (!etf || seen[etf]) continue;
+      seen[etf] = true;
+      const h = await postHpa(etf, date, exp, token, bellUntil);
+      if (h) out[etf] = h;
+    }
+    return out;
   }
 
   // Public endpoint: the liquidity zones the RS extension draws. The platform
@@ -267,6 +326,18 @@
     }
   }
 
+  // Raw ETF zones only mean something once the session's 09:30 open is known:
+  // the chart multiplies them by its own open / this ETF open.
+  async function fetchZonesBy(hpaBy, dataDate) {
+    const zoneBy = {};
+    for (const etf of Object.keys(hpaBy)) {
+      if (!(Number(hpaBy[etf] && hpaBy[etf].open) > 0)) continue;
+      const z = await fetchZones(etf, dataDate);
+      if (z) zoneBy[etf] = z;
+    }
+    return zoneBy;
+  }
+
   // ── API ───────────────────────────────────────────────────────────────────
   async function api(path, token, opts) {
     const o = opts || {};
@@ -298,6 +369,10 @@
   // is already in delivery). Choose by expiry instead.
   const MONTH_CODE = { F: 1, G: 2, H: 3, J: 4, K: 5, M: 6, N: 7, Q: 8, U: 9, V: 10, X: 11, Z: 12 };
   const ROLLS_EARLY = ['GC', 'MGC', 'MQO', 'SI', 'QI', 'SIL', 'HG', 'PL', 'CL', 'QM', 'NG', 'RB', 'HO'];
+  // TradingView rolls its continuous index series about eight days before the
+  // front contract expires; match that or the block stays a month behind the chart.
+  const ROLL_EARLY = ['NQ', 'MNQ', 'ES', 'MES', 'YM', 'MYM', 'RTY', 'M2K'];
+  const ROLL_DAYS = 8;
 
   function monthParts(key) {
     const m = /^([FGHJKMNQUVXZ])(\d{2})$/.exec(String(key).trim().toUpperCase());
@@ -336,7 +411,14 @@
     });
     const live = parsed.filter(function (p) { return p.expiry > today; })
       .sort(function (a, b) { return a.expiry - b.expiry; });
-    if (live.length) return { chosen: live[0], dropped: parsed.filter(function (p) { return p.expiry <= today; }) };
+    if (live.length) {
+      let at = 0;
+      if (ROLL_EARLY.indexOf(root) >= 0 && live.length > 1) {
+        const days = (live[0].expiry - today) / 86400000;
+        if (days <= ROLL_DAYS) at = 1;
+      }
+      return { chosen: live[at], dropped: parsed.filter(function (p) { return p.expiry <= today; }) };
+    }
     const byDate = parsed.slice().sort(function (a, b) { return a.year - b.year || a.month - b.month; });
     return { chosen: byDate[byDate.length - 1] || null, dropped: [] };
   }
@@ -448,9 +530,11 @@
       // raw ETF values, so the chart can re-anchor HP/MHP to the 09:30 open
       const opt0 = hpaBy[ETF_MAP[row.root]];
       fields.push(opt0 ? opt0.hp : 0, opt0 ? opt0.mhp : 0, opt0 ? opt0.prevClose : 0);
-      // ETF 09:30 open + raw zone bounds; Pine scales them with its own open
-      const z = zoneBy[ETF_MAP[row.root]];
-      fields.push(opt0 && Number(opt0.open) > 0 ? Number(opt0.open) : 0, z || '');
+      // ETF 09:30 open + raw zone bounds; Pine scales them with its own open.
+      // Without the open anchor the raw ETF bounds cannot be drawn on futures.
+      const open0 = opt0 && Number(opt0.open) > 0 ? Number(opt0.open) : 0;
+      const z = open0 > 0 ? zoneBy[ETF_MAP[row.root]] : '';
+      fields.push(open0, z || '');
 
       seen.add(row.root);
       out.push({ root: row.root, fields: fields });
@@ -555,26 +639,8 @@
         console.log('[VARIS] dyn-hp failed:', e.message);
       }
 
-      let hpaBy = {};
-      const { mins, ymd } = etParts(now);
-      const dow = new Date(ymd + 'T00:00:00Z').getUTCDay();
-      if (mins >= 570 && mins <= 1020 && dow > 0 && dow < 6) {
-        const exp = nextMonthlyExp(now);
-        const cache = {};
-        for (const row of rows) {
-          const etf = ETF_MAP[row.root];
-          if (!etf) continue;
-          if (!(etf in cache)) cache[etf] = await postHpa(etf, date, exp, token);
-          if (cache[etf]) hpaBy[etf] = cache[etf];
-        }
-      }
-
-      const zoneBy = {};
-      const zcache = {};
-      for (const etf of Object.keys(hpaBy)) {
-        if (!(etf in zcache)) zcache[etf] = await fetchZones(etf, date);
-        if (zcache[etf]) zoneBy[etf] = zcache[etf];
-      }
+      const hpaBy = inOptionsWindow(now) ? await fetchHpaBy(rows, date, token, now) : {};
+      const zoneBy = await fetchZonesBy(hpaBy, date);
       const entries = buildEntries(rows, dynBy, hpaBy, zoneBy);
       const key = `varis-ri:${date}`;
 
@@ -634,7 +700,8 @@
       const st = await gmGet('rsToken');
       const state = tokenState(st);
       if (state !== 'ok') return { error: state + '\nuse Open rocket.place, then Apply again' };
-      const date = expectedSessionDate(new Date());
+      const now = new Date();
+      const date = expectedSessionDate(now);
       let records;
       try { records = await getDdBands(date, st.token); }
       catch (e) { return { error: 'RS fetch failed: ' + e.message }; }
@@ -646,24 +713,11 @@
 
       // 09:30 HP/MHP per ETF, scaled onto the futures. The nearest expiry is
       // mandatory — a later month answers {"error":"Not Supported"} with a 200.
+      // /hpa is only useful while the book exists; at the bell fetchHpaBy waits
+      // for LastOpen so the zones carry their open anchor.
       let hpaBy = {};
-      try {
-        const exp = nextMonthlyExp(new Date());
-        const cache = {};
-        for (const row of rows) {
-          const etf = ETF_MAP[row.root];
-          if (!etf) continue;
-          if (!(etf in cache)) cache[etf] = await postHpa(etf, date, exp, st.token);
-          if (cache[etf]) hpaBy[etf] = cache[etf];
-        }
-      } catch (e) {}
-
-      const zoneBy = {};
-      const zcache = {};
-      for (const etf of Object.keys(hpaBy)) {
-        if (!(etf in zcache)) zcache[etf] = await fetchZones(etf, date);
-        if (zcache[etf]) zoneBy[etf] = zcache[etf];
-      }
+      try { hpaBy = await fetchHpaBy(rows, date, st.token, now); } catch (e) {}
+      const zoneBy = await fetchZonesBy(hpaBy, date);
       const entries = buildEntries(rows, dynBy, hpaBy, zoneBy);
       if (!entries.length) return { error: 'empty block for ' + date };
       const block = entries.map((e) => e.root + '=' + e.fields.join('/')).join(', ');
@@ -718,7 +772,7 @@
     const head = document.createElement('div');
     head.style.cssText = 'display:flex;align-items:center;gap:8px;margin-bottom:6px;cursor:move;touch-action:none';
     const title = document.createElement('div');
-    title.textContent = 'VARIS one-tap v7.1';
+    title.textContent = 'VARIS one-tap v7.2';
     title.style.cssText = 'font-weight:600;flex:1';
     const closeBtn = document.createElement('button');
     closeBtn.textContent = '×';
