@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark light">
+  <meta name="theme-color" content="#11161f">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="VARIS Pull">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>VARIS Pull</title>
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <span class="mark">V</span>
+      <div>
+        <h1>VARIS Pull</h1>
+        <div class="sub">Rocket Scooter levels, directly on this device</div>
+      </div>
+    </div>
+    <span id="status" class="pill" data-state="idle">Loading</span>
+  </header>
+
+  <main>
+    <section id="loginCard" class="card hidden">
+      <h2>Rocket Scooter login</h2>
+      <p class="hint">Used only to request the charting token. The password goes straight to <code>rocket.place</code>; nothing is sent to any other server.</p>
+      <label class="field">Email
+        <input id="email" name="email" type="email" inputmode="email" autocomplete="username" autocapitalize="off" spellcheck="false" placeholder="you@example.com">
+      </label>
+      <label class="field">Password
+        <input id="password" name="password" type="password" autocomplete="current-password" placeholder="Rocket Scooter password">
+      </label>
+      <label class="check"><input id="remember" type="checkbox"> Remember on this iPad</label>
+      <div class="row">
+        <button id="loginBtn" class="primary">Log in</button>
+        <span id="loginMsg" class="msg" role="status"></span>
+      </div>
+    </section>
+
+    <section id="appCard" class="card hidden">
+      <div class="row between">
+        <button id="pullBtn" class="primary big">Pull levels</button>
+        <button id="logoutBtn" class="ghost">Log out</button>
+      </div>
+      <div id="meta" class="meta"></div>
+      <div id="progress" class="progress" hidden>
+        <span class="spinner" aria-hidden="true"></span>
+        <span id="progressText">Fetching…</span>
+      </div>
+      <div id="warn" class="warn hidden" role="alert"></div>
+      <div id="result" class="hidden">
+        <div class="row between result-head">
+          <div id="summary" class="summary"></div>
+          <button id="copyBtn" class="primary">Copy block</button>
+        </div>
+        <textarea id="block" readonly spellcheck="false" autocapitalize="off" autocomplete="off"></textarea>
+        <p class="hint">TradingView: VARIS indicator → Settings → Inputs → <b>Data override</b> → paste → OK.</p>
+      </div>
+      <details id="logWrap">
+        <summary>Pull log</summary>
+        <pre id="log"></pre>
+      </details>
+    </section>
+
+    <p class="foot">Pulls live from Rocket Scooter. No server, no other device. HP/MHP and liquidity zones publish from 09:30 ET on weekdays.</p>
+  </main>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

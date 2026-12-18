@@ -1,0 +1,10 @@
+{
+  "name": "VARIS Pull",
+  "short_name": "VARIS Pull",
+  "description": "Pull Rocket Scooter levels directly on this device",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#0d1117",
+  "theme_color": "#11161f"
+}
