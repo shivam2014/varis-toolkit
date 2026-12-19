@@ -9,14 +9,25 @@ userscript manager and no other device.
 1. Open the hosted page in Safari and add it to the Home Screen.
 2. Log in with the Rocket Scooter email and password. The app exchanges it at
    `rocket.place/auth/charting-platform` for a charting token (about 6 days).
-3. Tap **Pull levels**. HP/MHP and liquidity zones publish from 09:30 ET on
-   weekdays; the app waits through 09:32:30 ET if tapped at the bell.
+3. The app caches one block per trading session and refreshes at three phases:
+   pre-open at 17:35 ET (the 17:30 publication, before Globex opens at 18:00),
+   09:30 ET, and 09:35 ET. While the app is open it pulls at those times by
+   itself. If it was closed, opening it later catches up to the current phase.
+   **Force refresh** always pulls immediately.
 4. Tap **Copy block**, then paste it into the TradingView indicator:
    Settings → Inputs → Data override → OK.
 
 The password is sent only to `rocket.place`; it is stored on the device only
-if "Remember on this iPad" is ticked. The token and optional saved login live
-in Safari localStorage on the origin that serves the app.
+if "Remember on this iPad" is ticked. The token, optional saved login and
+cached block live in Safari localStorage on the origin that serves the app.
+The cached block is not shown without a valid charting token, and Log out
+clears the token, saved password and cache.
+
+iOS suspends timers when Safari or the Home Screen app is in the background
+or closed, so the three times are exact only while the app is open. Opening
+the app after a phase boundary triggers that phase's pull immediately.
+
+## Pull logic
 
 ## Pull logic
 

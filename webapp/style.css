@@ -96,6 +96,7 @@ button:disabled { opacity: .55; cursor: default; }
 
 .msg { font-size: 13px; color: var(--amber); flex: 1 1 200px; }
 .meta { font-size: 12px; color: var(--dim); margin-top: 9px; }
+.cache-note { color: #8fd18f; margin-top: 4px; min-height: 0; }
 
 .progress { display: flex; align-items: center; gap: 10px; margin-top: 14px; font-size: 13px; color: var(--dim); }
 .spinner {

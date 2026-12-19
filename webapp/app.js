@@ -109,6 +109,34 @@ export function nextSessionDate(ymd) {
   return d.toISOString().slice(0, 10);
 }
 
+// Per-trading-day pull phases:
+//   globex  pre-open block, from the 17:35 ET publication until 09:29:59 ET
+//   open30  09:30:00–09:34:59 ET (waits for the opening print / book)
+//   open35  09:35:00–17:34:59 ET (final session block)
+export function slotFor(now = new Date()) {
+  const et = etParts(now);
+  const date = expectedSessionDate(now);
+  if (et.mins >= CUTOFF_MINS) return { date, phase: 'globex', rank: 1 };
+  if (isWeekday(et.dow)) {
+    if (et.mins >= 575) return { date, phase: 'open35', rank: 3 };
+    if (et.mins >= 570) return { date, phase: 'open30', rank: 2 };
+  }
+  return { date, phase: 'globex', rank: 1 };
+}
+
+export function slotLabel(phase) {
+  if (phase === 'open30') return '09:30 ET';
+  if (phase === 'open35') return '09:35 ET';
+  return 'pre-open 17:35 ET';
+}
+
+export function needsRefresh(cache, due) {
+  return !cache
+    || cache.date !== due.date
+    || !Number.isFinite(Number(cache.phaseRank))
+    || Number(cache.phaseRank) < Number(due.rank);
+}
+
 // ── tick arithmetic ──────────────────────────────────────────────────────────
 
 export function decimalsOf(value) {
@@ -720,6 +748,7 @@ export async function pullLevels({
     fetchedAt: new Date().toISOString(),
     block,
     entries,
+    symbols: entries.length,
     sources: { ddbands: date, dynhp: date, hpa: hpaSource },
     stats,
     optionsSkipped,
@@ -742,6 +771,7 @@ function initUi() {
     pullBtn: $('pullBtn'),
     logoutBtn: $('logoutBtn'),
     meta: $('meta'),
+    cacheNote: $('cacheNote'),
     progress: $('progress'),
     progressText: $('progressText'),
     warn: $('warn'),
@@ -753,13 +783,18 @@ function initUi() {
   };
   if (!el.loginCard) return;
 
-  const K = { token: 'varis.web.token', email: 'varis.web.email', password: 'varis.web.password' };
+  const K = {
+    token: 'varis.web.token', email: 'varis.web.email',
+    password: 'varis.web.password', cache: 'varis.web.cache',
+  };
+  const CACHE_VERSION = 1;
   const get = (k) => { try { return localStorage.getItem(k) || ''; } catch { return ''; } };
   const set = (k, v) => { try { localStorage.setItem(k, v); } catch { /* ignore */ } };
   const del = (k) => { try { localStorage.removeItem(k); } catch { /* ignore */ } };
 
   let token = get(K.token);
   let busy = false;
+  let autoAttempted = '';
 
   const fmtExp = (t) => {
     const exp = decodeJwtExp(t);
@@ -767,6 +802,42 @@ function initUi() {
     return new Intl.DateTimeFormat('en-US', {
       timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
     }).format(new Date(exp)) + ' ET';
+  };
+
+  const fmtEtTime = (iso) => {
+    if (!iso) return '';
+    return new Intl.DateTimeFormat('en-US', {
+      timeZone: 'America/New_York', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
+    }).format(new Date(iso));
+  };
+
+  const readCache = () => {
+    try {
+      const c = JSON.parse(get(K.cache) || 'null');
+      if (!c || c.version !== CACHE_VERSION || typeof c.block !== 'string' || !c.date) return null;
+      return c;
+    } catch {
+      return null;
+    }
+  };
+
+  const writeCache = (res, slot) => {
+    const c = {
+      version: CACHE_VERSION,
+      date: res.date,
+      expected: res.expected,
+      stale: !!res.stale,
+      phase: slot.phase,
+      phaseRank: slot.rank,
+      fetchedAt: res.fetchedAt,
+      block: res.block,
+      symbols: res.symbols,
+      sources: res.sources,
+      stats: res.stats,
+      optionsSkipped: !!res.optionsSkipped,
+    };
+    set(K.cache, JSON.stringify(c));
+    return c;
   };
 
   const appendLog = (m) => {
@@ -781,10 +852,8 @@ function initUi() {
     el.status.textContent = 'Login';
     el.status.dataset.state = 'idle';
     el.email.value = get(K.email);
-    if (get(K.password)) {
-      el.password.value = get(K.password);
-      el.remember.checked = true;
-    }
+    el.password.value = get(K.password);
+    el.remember.checked = !!get(K.password);
   };
 
   const showApp = () => {
@@ -792,8 +861,8 @@ function initUi() {
     el.appCard.classList.remove('hidden');
     const until = fmtExp(token);
     el.meta.textContent = until ? `Charting token valid until ${until}` : 'Charting token loaded';
-    el.status.textContent = 'Ready';
-    el.status.dataset.state = 'ready';
+    setStatus('Ready', 'ready');
+    syncFromCache();
   };
 
   const setStatus = (text, state = 'idle') => {
@@ -850,12 +919,16 @@ function initUi() {
     setTimeout(() => { el.copyBtn.textContent = 'Copy block'; }, 1600);
   }
 
-  function renderResult(res) {
+  function renderResult(res, fromCache = false) {
+    const symbols = res.symbols ?? (res.entries ? res.entries.length : 0);
     el.block.value = res.block;
     el.summary.textContent = `Session ${res.date}${res.stale ? ` (stale; expected ${res.expected})` : ''}`
-      + ` · ${res.entries.length} symbols`
+      + ` · ${symbols} symbols`
       + ` · zones ${res.stats.zones}/${res.stats.etfs}`
       + ` · hpa ${res.stats.hpa}/${res.stats.etfs}`;
+    el.cacheNote.textContent = fromCache
+      ? `Cached from the ${slotLabel(res.phase)} pull at ${fmtEtTime(res.fetchedAt)} ET`
+      : `Pulled at ${fmtEtTime(res.fetchedAt)} ET (${slotLabel(res.phase)})`;
     el.result.classList.remove('hidden');
     el.warn.classList.add('hidden');
     el.warn.textContent = '';
@@ -871,15 +944,59 @@ function initUi() {
     }
   }
 
-  async function doPull() {
+  function setPullLabel() {
+    if (busy) { el.pullBtn.textContent = 'Pulling…'; return; }
+    el.pullBtn.textContent = el.result.classList.contains('hidden') ? 'Pull levels' : 'Force refresh';
+  }
+
+  function autoPullIfDue() {
+    if (busy || document.hidden) return;
+    const hasSavedLogin = !!(get(K.email) && get(K.password));
+    if (!token || decodeJwtExp(token) <= Date.now() + 60000) {
+      if (!hasSavedLogin) {
+        if (!el.appCard.classList.contains('hidden')) {
+          token = '';
+          autoAttempted = '';
+          del(K.token);
+          showLogin('Session expired — log in again.');
+        }
+        return;
+      }
+    }
+    if (el.appCard.classList.contains('hidden')) return;
+    const due = slotFor(new Date());
+    if (!needsRefresh(readCache(), due)) return;
+    const key = `${due.date}|${due.phase}`;
+    if (autoAttempted === key) return;
+    autoAttempted = key;
+    doPull(true);
+  }
+
+  function syncFromCache() {
+    const due = slotFor(new Date());
+    const cache = readCache();
+    if (cache && cache.date === due.date) {
+      renderResult(cache, true);
+      if (Number(cache.phaseRank) < due.rank) {
+        el.cacheNote.textContent += ` · ${slotLabel(due.phase)} refresh due`;
+      }
+    } else {
+      el.result.classList.add('hidden');
+      el.warn.classList.add('hidden');
+      el.cacheNote.textContent = '';
+    }
+    setPullLabel();
+    autoPullIfDue();
+  }
+
+  async function doPull(auto = false) {
     if (busy) return;
     busy = true;
     el.pullBtn.disabled = true;
-    el.pullBtn.textContent = 'Pulling…';
+    setPullLabel();
     el.progress.hidden = false;
-    el.progressText.textContent = 'Fetching…';
+    el.progressText.textContent = auto ? 'Refreshing…' : 'Fetching…';
     el.warn.classList.add('hidden');
-    el.result.classList.add('hidden');
     el.log.textContent = '';
     setStatus('Pulling', 'busy');
     try {
@@ -893,6 +1010,7 @@ function initUi() {
         set(K.token, t);
         el.meta.textContent = `Charting token valid until ${fmtExp(t)}`;
       }
+      const slot = slotFor(new Date());
       const res = await pullLevels({
         token: t,
         now: new Date(),
@@ -901,19 +1019,20 @@ function initUi() {
           el.progressText.textContent = m.slice(0, 96);
         },
       });
-      renderResult(res);
+      res.phase = slot.phase;
+      res.phaseRank = slot.rank;
+      writeCache(res, slot);
+      autoAttempted = `${slot.date}|${slot.phase}`;
+      renderResult(res, false);
       setStatus('Done', 'done');
     } catch (e) {
       appendLog(`error: ${e.message || e}`);
       if (e instanceof AuthError || e.isAuth) {
         token = '';
+        autoAttempted = '';
         del(K.token);
         el.progress.hidden = true;
-        el.loginCard.classList.remove('hidden');
-        el.appCard.classList.add('hidden');
-        el.password.value = get(K.password);
-        el.loginMsg.textContent = 'Session expired — log in again.';
-        setStatus('Login', 'idle');
+        showLogin('Session expired — log in again.');
       } else {
         el.warn.textContent = e.message || String(e);
         el.warn.classList.remove('hidden');
@@ -922,24 +1041,27 @@ function initUi() {
     } finally {
       busy = false;
       el.pullBtn.disabled = false;
-      el.pullBtn.textContent = 'Pull levels';
       el.progress.hidden = true;
+      setPullLabel();
     }
   }
 
   el.loginBtn.addEventListener('click', doLogin);
   el.password.addEventListener('keydown', (e) => { if (e.key === 'Enter') doLogin(); });
   el.email.addEventListener('keydown', (e) => { if (e.key === 'Enter') el.password.focus(); });
-  el.pullBtn.addEventListener('click', doPull);
+  el.pullBtn.addEventListener('click', () => doPull(false));
   el.copyBtn.addEventListener('click', copyBlock);
   el.logoutBtn.addEventListener('click', () => {
     token = '';
+    autoAttempted = '';
     del(K.token);
     del(K.password);
+    del(K.cache);
     el.password.value = '';
     el.remember.checked = false;
     el.result.classList.add('hidden');
     el.warn.classList.add('hidden');
+    el.cacheNote.textContent = '';
     el.log.textContent = '';
     showLogin('Logged out.');
   });
@@ -952,6 +1074,9 @@ function initUi() {
   if (token && decodeJwtExp(token) > Date.now() + 60000) showApp();
   else if (get(K.email) && get(K.password)) showLogin('Saved login found — tap Log in.');
   else showLogin();
+
+  setInterval(() => { if (!document.hidden) autoPullIfDue(); }, 15000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) autoPullIfDue(); });
 }
 
 if (typeof document !== 'undefined') {

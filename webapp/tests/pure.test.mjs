@@ -18,6 +18,9 @@ import {
   decodeJwtExp,
   roundToTick,
   roundPrice,
+  slotFor,
+  slotLabel,
+  needsRefresh,
 } from '../app.js';
 
 test('expectedSessionDate follows the 17:35 ET cutoff and skips weekends', () => {
@@ -153,4 +156,37 @@ test('rounding helpers match tick precision', () => {
   assert.equal(roundPrice(3876.6001, 0.1), 3876.6);
   assert.equal(roundPrice(26367.25000001, 0.25), 26367.25);
   assert.deepEqual(monthParts('H27'), { code: 'H27', month: 3, year: 2027 });
+});
+
+test('slotFor marks the three daily pull phases in New York time', () => {
+  // Thu 17:35 ET: after the 17:30 publication, new data date, pre-open phase
+  assert.deepEqual(slotFor(new Date('2026-12-17T22:35:00Z')), { date: '2026-12-17', phase: 'globex', rank: 1 });
+  assert.equal(slotFor(new Date('2026-12-17T23:00:00Z')).phase, 'globex'); // 18:00 ET
+  // Fri before the open is still the overnight phase for Thursday's data date
+  assert.deepEqual(slotFor(new Date('2026-12-18T14:29:59Z')), { date: '2026-12-17', phase: 'globex', rank: 1 });
+  assert.deepEqual(slotFor(new Date('2026-12-18T14:30:00Z')), { date: '2026-12-17', phase: 'open30', rank: 2 });
+  assert.deepEqual(slotFor(new Date('2026-12-18T14:34:59Z')), { date: '2026-12-17', phase: 'open30', rank: 2 });
+  assert.deepEqual(slotFor(new Date('2026-12-18T14:35:00Z')), { date: '2026-12-17', phase: 'open35', rank: 3 });
+  assert.equal(slotFor(new Date('2026-12-18T22:34:00Z')).phase, 'open35'); // 17:34 ET
+  assert.deepEqual(slotFor(new Date('2026-12-18T22:35:00Z')), { date: '2026-12-18', phase: 'globex', rank: 1 });
+  // Saturday stays on Friday's data date, overnight phase
+  assert.deepEqual(slotFor(new Date('2026-12-19T15:00:00Z')), { date: '2026-12-18', phase: 'globex', rank: 1 });
+  // Monday 09:30 ET catches up Friday's session date to the open phase
+  assert.deepEqual(slotFor(new Date('2026-12-21T14:30:00Z')), { date: '2026-12-18', phase: 'open30', rank: 2 });
+});
+
+test('needsRefresh refreshes a new date or a later phase only', () => {
+  const due35 = { date: '2026-12-17', phase: 'open35', rank: 3 };
+  assert.equal(needsRefresh(null, due35), true);
+  assert.equal(needsRefresh({ date: '2026-12-16', phaseRank: 3 }, due35), true);
+  assert.equal(needsRefresh({ date: '2026-12-17', phaseRank: 2 }, due35), true);
+  assert.equal(needsRefresh({ date: '2026-12-17', phaseRank: 3 }, due35), false);
+  assert.equal(needsRefresh({ date: '2026-12-17' }, due35), true);
+  assert.equal(needsRefresh({ date: '2026-12-17', phaseRank: 1 }, { date: '2026-12-17', phase: 'open30', rank: 2 }), true);
+});
+
+test('slotLabel names the phases', () => {
+  assert.equal(slotLabel('globex'), 'pre-open 17:35 ET');
+  assert.equal(slotLabel('open30'), '09:30 ET');
+  assert.equal(slotLabel('open35'), '09:35 ET');
 });
