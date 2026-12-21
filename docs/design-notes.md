@@ -33,14 +33,17 @@ info.find(i => /^data override$/i.test(i.name)).id
 
 ## Contract month
 
-The payload has no "active month" flag: `closePrice`, `ri` and `maintenance` are keyed by month, and only `closePrice` varies. Selection is therefore price-based:
+The payload has no "active month" flag: `closePrice`, `ri` and `maintenance` are keyed by month, and only `closePrice` varies. The puller picks the front month and the chart follows, in this order:
 
-1. **Puller** — earliest month whose expiry is still in the future (metals/energy: last weekday before delivery; index/FX/rates/ags: third Friday; VX: 30 days before the following third Friday).
-2. **Chart** — a dated symbol matches its own month; a continuous one (`MGC1!`) picks the quoted close nearest its own price.
+1. **Puller** — earliest month whose expiry is still in the future, with index futures rolling eight days before expiry (metals/energy: last weekday before delivery; index/FX/rates/ags: third Friday; VX: 30 days before the following third Friday).
+2. **Chart priority**
+   - manual `Contract month override` input,
+   - the month named by a dated symbol (`MGCZ2026`),
+   - **field 13**, the month the puller chose, so the chart rolls automatically with each block,
+   - `syminfo.current_contract` only when field 13 is missing (Vela symbol metadata has lagged a roll before),
+   - quoted close nearest the chart price, only for old blocks without the month map.
 
-Two mechanisms because neither is sufficient: the calendar cannot know TradingView's roll day, and the chart cannot know a month it is not trading.
-
-The puller's choice travels as **field 13** so the chart obeys it. Nearest-close is only the fallback for older blocks: consecutive months can sit one RI apart (NQ Z26 27,124.5 vs H27 27,425), so ordinary drift flips the nearest match — measured flip point 27,274.8.
+The puller's choice travels as **field 13** so the chart obeys it. Price-nearest must not override it: MES quoted H27 7373, M27 7445.25, U27 7419 and Z27 7217 while the chart traded near 7409; the wrong far month U27 was nearest by price and won, while the chosen H27 was 36 points away. Older blocks still fall back to nearest-close because consecutive months can sit one RI apart (NQ Z26 27,124.5 vs H27 27,425), so ordinary drift flips the nearest match at the measured 27,274.8 level.
 
 ## HP/MHP scaling
 

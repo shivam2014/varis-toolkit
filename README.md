@@ -69,7 +69,7 @@ So the write path runs where the API exists: the mobile web chart. Everything el
   <img src="./assets/readme/contract-month.svg" width="100%" alt="Gold's November contract X26 is already in delivery and returns no live quotes; the December contract Z26 is the one the chart trades.">
 </p>
 
-The platform's payload lists `X26, Z26, F27, …` and takes the first key. For gold and silver that first key is a contract already in delivery. The puller chooses by expiry instead, and the chart re-checks by picking the quoted close nearest its own price — a dated symbol (`MGCZ2026`) matches its month exactly.
+The platform's payload lists `X26, Z26, F27, …` and takes the first key. For gold and silver that first key is a contract already in delivery. The puller chooses by expiry instead and writes its choice as field 13. The chart follows that field automatically (a dated symbol such as `MGCZ2026` uses its own month, and the manual Contract month override pins a different roll date). Nearest-close is only a fallback for old blocks: a far-month quote can be stale and sit near the front price, for example MES U27 at 7419 while the chosen front contract H27 was 7373, so price alone must not override the chosen month.
 
 ## How the pieces fit
 
