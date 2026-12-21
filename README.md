@@ -4,9 +4,25 @@
   <img src="./assets/readme/hero.svg" width="100%" alt="VARIS Toolkit: Rocket Scooter risk levels on a dark TradingView chart, with the level gutter, grey zones and a live HG, MHP, HP, DD and ARB strip.">
 </p>
 
-> **Personal tooling.** Built for one account on rocket.place, used under that account's own subscription. Not for redistribution, and not affiliated with Rocket Scooter or TradingView.
+Rocket Scooter publishes futures risk levels. VARIS Toolkit brings them onto a TradingView-style chart: a puller turns the platform payload into one data block, a Pine indicator plots the levels and liquidity zones, and a browser app and extension watch the live resilience feed.
 
-Rocket Scooter publishes futures risk levels. This repo carries them onto a TradingView chart: a puller that turns the platform's payload into one data block, a Pine indicator that draws it, and a live popup that watches resilience and ARB over the socket.
+**Hosted puller:** [shivam2014.github.io/varis-pull](https://shivam2014.github.io/varis-pull/) ([source](https://github.com/shivam2014/varis-pull))
+
+> Built and used on a personal Rocket Scooter subscription. Shared for review and feedback from the Rocket Scooter team. Not affiliated with Rocket Scooter or TradingView.
+
+## Reviewer guide
+
+This repo was built for my own charting workflow. The files below cover the parts that touch Rocket Scooter data:
+
+| Start here | What you will find |
+|---|---|
+| [Hosted VARIS Pull](https://shivam2014.github.io/varis-pull/) | The puller and live resilience view running in the browser on the same charting login |
+| [`scripts/ri.mjs`](./scripts/ri.mjs) | The desktop puller: auth token, `ddbands`, `dyn-hp`, `hpa`, liquidity zones, contract selection and block format |
+| [`pine/varis_bands_vela.pine`](./pine/varis_bands_vela.pine) | The Pine v6 indicator used on Vela, including contract-month handling and level plotting |
+| [`docs/API.md`](./docs/API.md) | Endpoint notes, payload examples and behaviors I found while testing |
+| [`docs/design-notes.md`](./docs/design-notes.md) | Why the pipeline is shaped this way |
+
+Questions I would like your view on are at the end under [Feedback from Rocket Scooter](#feedback-from-rocket-scooter).
 
 ## What lands on the chart
 
@@ -25,10 +41,10 @@ Every level keeps its line. Names sit in one column at the right, one per level,
 ## Daily use
 
 ```bash
-cd ~/varis-ri && node ri.mjs
+node scripts/ri.mjs
 ```
 
-One command. It refreshes the charting token from the macOS Keychain when it has expired, pulls `ddbands`, `dyn-hp` and `hpa`, reads the liquidity map off the socket, patches the Pine files and puts the block on the clipboard.
+One command from the repo root. It refreshes the charting token from the macOS Keychain when it has expired, pulls `ddbands`, `dyn-hp` and `hpa`, reads the liquidity map off the socket, patches the Pine files and puts the block on the clipboard. The script writes its working files to `~/varis-ri/` and the Pine copies under `~/Downloads/varis-bands/`; update the path constants at the top of `scripts/ri.mjs` to run it from another machine.
 
 ```
 charting token refreshed
@@ -86,6 +102,7 @@ The platform's payload lists `X26, Z26, F27, …` and takes the first key. For g
 | `userscript/varis-both.user.js` | phone path: one tap on the mobile web chart |
 | `pine/varis_bands_vela.pine` | the indicator used on Vela |
 | `pine/varis_bands.pine` | the plain build, without the Vela-only pieces |
+| `webapp/` | standalone browser app for pulling and the live resilience tab, hosted at [shivam2014.github.io/varis-pull](https://shivam2014.github.io/varis-pull/) |
 | `docs/API.md` | endpoint notes, including the `/hpa` expiry trap |
 | `docs/design-notes.md` | why the pipeline is shaped this way |
 
@@ -96,6 +113,8 @@ git clone <this repo> ~/varis-toolkit && cd ~/varis-toolkit
 npm install
 node scripts/ri.mjs --login     # visible browser, log in to rocket.place once
 ```
+
+The desktop puller expects the email in `~/varis-ri/.charting-email`, the password in the macOS Keychain item `rs-charting`, and a browser profile under `~/varis-ri/profile`. The hosted web app needs only the Rocket Scooter email and password in the browser.
 
 1. Load `extension/rs-popup` unpacked in Chrome, then sign in from the popup.
 2. Paste `pine/varis_bands_vela.pine` into the TradingView Pine editor and save.
@@ -122,9 +141,20 @@ No credentials in this repository.
 - The userscript keeps the RS token in Violentmonkey's storage on the device and sends it only to `rocketscooter.com`.
 - `ri-data.txt`, `ri-history/` and `dist/` are ignored: derived data, not source.
 
+## Feedback from Rocket Scooter
+
+If anyone from Rocket Scooter is reviewing this, I would appreciate feedback on:
+
+- Whether the charting-platform login and token flow I use, a direct POST to `/auth/charting-platform` followed by bearer-token calls on `api.rocketscooter.com`, is acceptable for this kind of tool, or whether there is a supported endpoint or key I should use instead.
+- Whether the `ddbands` contract map should be treated as ordered, and whether clients are expected to pick the front month themselves. I pick by expiry with an early roll for index futures and write the chosen month into field 13 of my block.
+- Whether there is a preferred way to determine the active continuous contract. Symbol metadata has lagged a roll for me, so the puller follows its own contract calendar and the chart follows the puller.
+- Anything in [`docs/API.md`](./docs/API.md) that is wrong, unstable, or that you would prefer I not rely on, and any limits or terms I should respect before sharing this further.
+
+The data in the screenshots and examples comes from my own subscription. Credentials are not in this repo; tokens and saved logins stay in local browser storage or the macOS Keychain.
+
 ## Status
 
-Verified end to end on a live account: pull, block with `Z26`, two panes in step, HP `28270.5` on NQ. The Vela paste is manual by design; the hosted chart has no API.
+Verified end to end on a live account: pull, contract roll (H27), two panes in step, HP/MHP and liquidity zones. The Vela paste is manual by design; the hosted chart has no API.
 
 ## License
 
