@@ -24,13 +24,19 @@ This repo was built for my own charting workflow. The files below cover the part
 
 Questions I would like your view on are at the end under [Feedback from Rocket Scooter](#feedback-from-rocket-scooter).
 
-## Screenshot
+## Screenshots
 
 <p align="center">
   <img src="./assets/readme/vela-chart.png" width="420" alt="VARIS on Vela: MNQ1! 15 minute chart with DD bands, HP, Dyn HP and MHP, QQQ open and close, HG, bull and bear zones, and LP and IP brackets.">
 </p>
 
 Vela MNQ1! 15 minute chart with the VARIS levels and liquidity zones.
+
+<p align="center">
+  <img src="./assets/readme/puller.png" width="420" alt="VARIS Pull web app with the Pull levels button, generated data block and Copy block button.">
+</p>
+
+VARIS Pull web app after a session pull. The warning in this capture is from an earlier session where two ETF zones had not yet published; the generated block and Copy block button are below it.
 
 ## What lands on the chart
 
