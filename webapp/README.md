@@ -27,6 +27,20 @@ iOS suspends timers when Safari or the Home Screen app is in the background
 or closed, so the three times are exact only while the app is open. Opening
 the app after a phase boundary triggers that phase's pull immediately.
 
+## RS Live tab
+
+The same page has a **Live** tab carrying the RS Live popup in-page, with no
+extension or separate login:
+
+- Uses the same charting token and opens `wss://api.rocketscooter.com/rsindicator`
+  with `subscribe@rsindicator|RESILIENCE:<token>`.
+- Shows HG, MHP, HP, DD and ARB for NQ / SP / RU, plus the session chart.
+  Drag to pan, wheel or +/- to zoom, Fit or double-tap to reset.
+- Streams during RTH only. It records only while this page is open; the series
+  is saved in `localStorage` (`varis.web.live`) and restored on reload.
+- Reconnects automatically while the app is open and visible. An auth failure
+  returns to the login screen. Log out clears the saved series as well.
+
 ## Pull logic
 
 ## Pull logic

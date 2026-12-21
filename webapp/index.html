@@ -25,6 +25,11 @@
   </header>
 
   <main>
+    <nav id="tabs" class="tabs hidden" aria-label="Views">
+      <button type="button" class="tab on" data-tab="pull">Pull</button>
+      <button type="button" class="tab" data-tab="live">Live</button>
+    </nav>
+
     <section id="loginCard" class="card hidden">
       <h2>Rocket Scooter login</h2>
       <p class="hint">Used only to request the charting token. The password goes straight to <code>rocket.place</code>; nothing is sent to any other server.</p>
@@ -68,7 +73,37 @@
       </details>
     </section>
 
-    <p class="foot">Pulls live from Rocket Scooter. No server, no other device. HP/MHP and liquidity zones publish from 09:30 ET on weekdays.</p>
+    <section id="liveCard" class="card hidden">
+      <div class="live-head">
+        <div>
+          <h2>RS Live</h2>
+          <div class="sub" id="liveStatus">idle</div>
+        </div>
+        <div class="seg" id="liveSeg" role="tablist" aria-label="Index">
+          <button type="button" data-k="NQ" class="on">NQ</button>
+          <button type="button" data-k="SP">SP</button>
+          <button type="button" data-k="RU">RU</button>
+        </div>
+      </div>
+      <div class="live-vals">
+        <span class="hg" id="lvHG">HG —</span>
+        <span class="mhp" id="lvMHP">MHP —</span>
+        <span class="hp" id="lvHP">HP —</span>
+        <span class="dd" id="lvDD">DD —</span>
+        <span class="arb" id="lvARB">ARB —</span>
+      </div>
+      <div class="sub" id="liveSub">Live during RTH. One point per minute. Drag to pan, wheel or buttons to zoom, Fit to reset. Records only while this page is open.</div>
+      <canvas id="liveCanvas" height="264"></canvas>
+      <div class="live-foot">
+        <button id="liveFit" class="ghost" type="button">Fit</button>
+        <button id="liveMinus" class="ghost" type="button" aria-label="Zoom out">−</button>
+        <button id="livePlus" class="ghost" type="button" aria-label="Zoom in">+</button>
+        <span class="grow" id="liveClock"></span>
+      </div>
+      <div id="liveErr" class="err" role="alert"></div>
+    </section>
+
+    <p class="foot">Pulls live from Rocket Scooter. No server, no other device. HP/MHP and liquidity zones publish from 09:30 ET on weekdays. RS Live streams during RTH while this page is open.</p>
   </main>
 
   <script type="module" src="./app.js"></script>

@@ -780,12 +780,29 @@ function initUi() {
     block: $('block'),
     copyBtn: $('copyBtn'),
     log: $('log'),
+    tabs: $('tabs'),
+    liveCard: $('liveCard'),
+    liveStatus: $('liveStatus'),
+    liveSeg: $('liveSeg'),
+    lvHG: $('lvHG'),
+    lvMHP: $('lvMHP'),
+    lvHP: $('lvHP'),
+    lvDD: $('lvDD'),
+    lvARB: $('lvARB'),
+    liveSub: $('liveSub'),
+    liveCanvas: $('liveCanvas'),
+    liveFit: $('liveFit'),
+    liveMinus: $('liveMinus'),
+    livePlus: $('livePlus'),
+    liveClock: $('liveClock'),
+    liveErr: $('liveErr'),
   };
   if (!el.loginCard) return;
 
   const K = {
     token: 'varis.web.token', email: 'varis.web.email',
     password: 'varis.web.password', cache: 'varis.web.cache',
+    live: 'varis.web.live', tab: 'varis.web.tab',
   };
   const CACHE_VERSION = 1;
   const get = (k) => { try { return localStorage.getItem(k) || ''; } catch { return ''; } };
@@ -845,7 +862,421 @@ function initUi() {
     el.log.scrollTop = el.log.scrollHeight;
   };
 
+  // ── RS Live (resilience) inside the same page ─────────────────────────────
+  const LIVE_VERSION = 1;
+  const LIVE_SOCKET = 'wss://api.rocketscooter.com/rsindicator';
+  const ARB_MULT = { NQ: 22222, SP: 7777, RU: 0 };
+  const LIVE_COLORS = { HG: '#7fb2ff', MHP: '#f0a020', HP: '#b8c0cc' };
+  let liveSeries = { NQ: [], SP: [], RU: [] };
+  let lastArb = { NQ: null, SP: null, RU: null };
+  let lastDD = { NQ: null, SP: null, RU: null };
+  let liveKeep = 'NQ';
+  let liveView = { a: null, b: null };
+  let liveDrag = null;
+  let liveSaveT = null;
+  let liveWs = null;
+  let liveRetry = 0;
+  let liveTimer = null;
+  let liveWanted = false;
+  let liveAuthFailed = false;
+  let liveConnecting = false;
+  let liveStatus = 'idle';
+  let activeTab = (get(K.tab) === 'live' || location.hash === '#live') ? 'live' : 'pull';
+
+  function saveLive() {
+    if (liveSaveT) { clearTimeout(liveSaveT); liveSaveT = null; }
+    try {
+      set(K.live, JSON.stringify({ version: LIVE_VERSION, series: liveSeries, arb: lastArb, dd: lastDD }));
+    } catch { /* ignore */ }
+  }
+
+  function saveLiveSoon() {
+    if (liveSaveT) return;
+    liveSaveT = setTimeout(() => { liveSaveT = null; saveLive(); }, 10000);
+  }
+
+  function restoreLive() {
+    try {
+      const r = JSON.parse(get(K.live) || 'null');
+      if (!r || r.version !== LIVE_VERSION || !r.series) return;
+      for (const k of ['NQ', 'SP', 'RU']) {
+        if (Array.isArray(r.series[k])) {
+          liveSeries[k] = r.series[k]
+            .filter((p) => p && Number.isFinite(Number(p.t)))
+            .slice(-600);
+        }
+      }
+      if (r.arb) lastArb = { ...lastArb, ...r.arb };
+      if (r.dd) lastDD = { ...lastDD, ...r.dd };
+    } catch { /* ignore */ }
+  }
+
+  function setLiveStatus(t) { liveStatus = t; el.liveStatus.textContent = t; }
+  function setLiveErr(t) { el.liveErr.textContent = t || ''; }
+  function fmtLive(x) { return Number.isFinite(x) ? x.toFixed(2) : '—'; }
+
+  function liveEtTime(t) {
+    return new Date(t).toLocaleTimeString('en-US', {
+      timeZone: 'America/New_York', hour: '2-digit', minute: '2-digit', hour12: false,
+    });
+  }
+
+  function liveEtOffsetMs(d) {
+    const s = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', timeZoneName: 'longOffset' }).format(d);
+    const m = /GMT([+-])(\d{2}):(\d{2})/.exec(s);
+    if (!m) return -5 * 3600e3;
+    const sign = m[1] === '-' ? -1 : 1;
+    return sign * (Number(m[2]) * 3600e3 + Number(m[3]) * 60e3);
+  }
+
+  function liveEtStartMs(ymd, hh, mm) {
+    const [Y, M, D] = ymd.split('-').map(Number);
+    const guess = Date.UTC(Y, M - 1, D, hh, mm);
+    return guess - liveEtOffsetMs(new Date(guess));
+  }
+
+  // The socket keeps sending overnight, so fitting everything squeezes the
+  // session into a few pixels. Default to today's 09:30, or the last four
+  // hours before it.
+  function liveDefaultRange(d0, d1) {
+    const last = new Date(d1);
+    const ymd = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit',
+    }).format(last);
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'America/New_York', hour: '2-digit', minute: '2-digit', hour12: false,
+    }).formatToParts(last);
+    const mins = (Number(parts.find((x) => x.type === 'hour').value) % 24) * 60
+      + Number(parts.find((x) => x.type === 'minute').value);
+    const bell = liveEtStartMs(ymd, 9, 30);
+    let a = mins >= 570 ? bell : d1 - 4 * 3600e3;
+    a = Math.min(a, d1 - 30 * 60000);
+    return { a: Math.max(d0, a), b: d1 };
+  }
+
+  function liveCurrentRange() {
+    const s = liveSeries[liveKeep];
+    if (s.length < 2) return null;
+    const d0 = s[0].t;
+    const d1 = s[s.length - 1].t;
+    const def = liveDefaultRange(d0, d1);
+    return { a: liveView.a == null ? def.a : liveView.a, b: liveView.b == null ? def.b : liveView.b, d0, d1 };
+  }
+
+  function ingestLive(p) {
+    const raw = Number(p?.params?.time);
+    if (!Number.isFinite(raw)) return;
+    const t = raw < 1e11 ? raw * 1000 : raw;
+    const v = p?.params?.value;
+    if (!v) return;
+    for (const k of ['NQ', 'SP', 'RU']) {
+      const row = v[k];
+      if (!row) continue;
+      const s = liveSeries[k];
+      if (s.length && s[s.length - 1].t === t) {
+        s[s.length - 1] = { t, HG: Number(row.HG), MHP: Number(row.MHP), HP: Number(row.HP) };
+      } else {
+        s.push({ t, HG: Number(row.HG), MHP: Number(row.MHP), HP: Number(row.HP) });
+        if (s.length > 600) s.shift();
+      }
+      const a = Number(row.ARB);
+      if (Number.isFinite(a)) lastArb[k] = a;
+      const dd = Number(row.DD);
+      if (Number.isFinite(dd)) lastDD[k] = dd;
+    }
+    saveLiveSoon();
+  }
+
+  function liveDrawAxis(ctx, W, H, AX, v0, v1) {
+    const base = H - AX;
+    ctx.strokeStyle = '#1e2633';
+    ctx.beginPath();
+    ctx.moveTo(0, base + 0.5);
+    ctx.lineTo(W, base + 0.5);
+    ctx.stroke();
+    if (v0 == null || v1 == null) return;
+    const spanMs = Math.max(1, v1 - v0);
+    const steps = [1, 2, 5, 10, 15, 30, 60, 120, 240, 480];
+    const mins = steps.find((s) => spanMs / 60000 / s <= 7) || 480;
+    const stepMs = mins * 60000;
+    ctx.fillStyle = '#8f97a6';
+    ctx.font = '9px -apple-system, Helvetica, Arial';
+    ctx.textAlign = 'center';
+    for (let t = Math.ceil(v0 / stepMs) * stepMs; t <= v1; t += stepMs) {
+      const px = ((t - v0) / spanMs) * (W - 4) + 2;
+      ctx.strokeStyle = '#1c2431';
+      ctx.beginPath();
+      ctx.moveTo(px, 2);
+      ctx.lineTo(px, base);
+      ctx.stroke();
+      ctx.fillText(liveEtTime(t), px, H - 4);
+    }
+  }
+
+  function renderLive() {
+    const s = liveSeries[liveKeep];
+    const last = s[s.length - 1] || {};
+    el.lvHG.textContent = 'HG ' + fmtLive(last.HG);
+    el.lvMHP.textContent = 'MHP ' + fmtLive(last.MHP);
+    el.lvHP.textContent = 'HP ' + fmtLive(last.HP);
+    el.lvDD.textContent = 'DD ' + (Number.isFinite(lastDD.SP) ? lastDD.SP.toFixed(2) : '—');
+    const mult = ARB_MULT[liveKeep];
+    el.lvARB.textContent = mult && Number.isFinite(lastArb[liveKeep])
+      ? 'ARB ' + (lastArb[liveKeep] * mult).toFixed(2) + ' pts'
+      : 'ARB —';
+
+    if (el.liveCard.classList.contains('hidden')) return;
+    const cv = el.liveCanvas;
+    const ctx = cv.getContext('2d');
+    if (!ctx) return;
+    const dpr = window.devicePixelRatio || 1;
+    const W = Math.max(200, cv.clientWidth);
+    const H = Math.max(100, cv.clientHeight);
+    if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) {
+      cv.width = Math.round(W * dpr);
+      cv.height = Math.round(H * dpr);
+    }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+    ctx.strokeStyle = '#1e2633';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(0.5, 0.5, W - 1, H - 1);
+
+    const AX = 16;
+    const PH = H - AX;
+    const mid = PH / 2;
+    ctx.strokeStyle = '#59616f';
+    ctx.setLineDash([5, 4]);
+    ctx.beginPath(); ctx.moveTo(0, mid); ctx.lineTo(W, mid); ctx.stroke();
+    ctx.setLineDash([]);
+
+    if (s.length < 2) { liveDrawAxis(ctx, W, H, AX, null, null); return; }
+    const d0 = s[0].t, d1 = s[s.length - 1].t;
+    const def = liveDefaultRange(d0, d1);
+    let v0 = liveView.a == null ? def.a : liveView.a;
+    let v1 = liveView.b == null ? def.b : liveView.b;
+    if (v1 <= v0) { v0 = d0; v1 = d1; }
+    const span = Math.max(60000, v1 - v0);
+    if (v1 - v0 > d1 - d0) { v0 = d0; v1 = d1; }
+    if (v0 < d0) { v0 = d0; v1 = Math.min(d1, d0 + span); }
+    if (v1 > d1) { v1 = d1; v0 = Math.max(d0, d1 - span); }
+    if (v1 - v0 < 60000) v1 = v0 + 60000;
+
+    const x = (t) => ((t - v0) / Math.max(1, v1 - v0)) * (W - 4) + 2;
+    let maxAbs = 0;
+    for (const p of s) {
+      if (p.t < v0 || p.t > v1) continue;
+      maxAbs = Math.max(maxAbs, Math.abs(p.HG || 0), Math.abs(p.MHP || 0), Math.abs(p.HP || 0));
+    }
+    const yMax = Math.min(100, Math.max(10, Math.ceil(maxAbs / 10) * 10));
+    const y = (v) => Math.max(2, Math.min(PH - 2, mid - (Math.max(-yMax, Math.min(yMax, v)) / yMax) * (PH / 2 - 4)));
+    const line = (key) => {
+      ctx.strokeStyle = LIVE_COLORS[key];
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      let started = false;
+      for (const p of s) {
+        if (p.t < v0) { started = false; continue; }
+        if (p.t > v1) break;
+        const px = x(p.t), py = y(p[key]);
+        if (started) ctx.lineTo(px, py);
+        else { ctx.moveTo(px, py); started = true; }
+      }
+      ctx.stroke();
+    };
+    line('HG'); line('MHP'); line('HP');
+    liveDrawAxis(ctx, W, H, AX, v0, v1);
+  }
+
+  function zoomLive(factor, frac = 0.5) {
+    const r = liveCurrentRange();
+    if (!r) return;
+    const span = Math.max(60000, r.b - r.a);
+    const pivot = r.a + span * frac;
+    const ns = Math.max(5 * 60000, Math.min(r.d1 - r.d0, span * factor));
+    let na = pivot - ns * frac;
+    let nb = na + ns;
+    if (na < r.d0) { na = r.d0; nb = r.d0 + ns; }
+    if (nb > r.d1) { nb = r.d1; na = r.d1 - ns; }
+    liveView = { a: na, b: nb };
+    renderLive();
+  }
+
+  async function ensureLiveToken() {
+    if (token && decodeJwtExp(token) > Date.now() + 60000) return token;
+    const email = get(K.email);
+    const password = get(K.password);
+    if (email && password) {
+      try {
+        const nt = await loginCharting(email, password);
+        token = nt;
+        set(K.token, nt);
+        el.meta.textContent = `Charting token valid until ${fmtExp(nt)}`;
+        return nt;
+      } catch { /* fall through */ }
+    }
+    return '';
+  }
+
+  function stopLive() {
+    liveWanted = false;
+    clearTimeout(liveTimer);
+    liveTimer = null;
+    const s = liveWs;
+    liveWs = null;
+    if (s) { try { s.close(); } catch { /* ignore */ } }
+    setLiveStatus('idle');
+  }
+
+  async function connectLive() {
+    if (liveAuthFailed || liveConnecting) return;
+    if (liveWs && (liveWs.readyState === 0 || liveWs.readyState === 1)) return;
+    if (document.hidden) return;
+    liveConnecting = true;
+    try {
+      const t = await ensureLiveToken();
+      if (!t) {
+        liveWanted = false;
+        setLiveStatus('sign in');
+        if (token) {
+          token = '';
+          autoAttempted = '';
+          del(K.token);
+        }
+        showLogin('Session expired — log in again.');
+        return;
+      }
+      liveWanted = true;
+      setLiveErr('');
+      setLiveStatus('connecting');
+      const sock = new WebSocket(LIVE_SOCKET);
+      liveWs = sock;
+      let sub = false;
+      sock.onopen = () => {
+        try { sock.send('hello@rsindicator:' + t); } catch { try { sock.close(); } catch { /* ignore */ } }
+      };
+      sock.onmessage = (ev) => {
+        const raw = String(ev.data || '').trim().replace(/^"|"$/g, '');
+        if (!raw || raw.includes('ping') || raw.startsWith('Subscribed to')) return;
+        if (raw === 'REQ_OK' && !sub) {
+          sub = true;
+          try { sock.send('subscribe@rsindicator|RESILIENCE:' + t); } catch { /* ignore */ }
+          setLiveStatus('live');
+          return;
+        }
+        if (raw.includes('auth-failed')) {
+          liveAuthFailed = true;
+          liveWanted = false;
+          setLiveStatus('auth failed');
+          setLiveErr(raw);
+          if (liveWs === sock) liveWs = null;
+          try { sock.close(); } catch { /* ignore */ }
+          token = '';
+          autoAttempted = '';
+          del(K.token);
+          showLogin('Session expired — log in again.');
+          return;
+        }
+        try {
+          const j = JSON.parse(raw);
+          const arr = Array.isArray(j) ? j : [j];
+          let had = false;
+          for (const p of arr) {
+            if (p && p.params) { ingestLive(p); had = true; }
+          }
+          if (had) { liveRetry = 0; renderLive(); }
+        } catch { /* ignore partial frames */ }
+      };
+      sock.onerror = () => { if (liveWs === sock) setLiveStatus('socket error'); };
+      sock.onclose = () => {
+        if (liveWs === sock) liveWs = null;
+        if (!liveWanted || liveAuthFailed) {
+          if (!liveAuthFailed) setLiveStatus('closed');
+          return;
+        }
+        setLiveStatus('closed');
+        clearTimeout(liveTimer);
+        const delay = Math.min(30000, 5000 * Math.pow(2, liveRetry++));
+        liveTimer = setTimeout(() => { if (!document.hidden && liveWanted) connectLive(); }, delay);
+      };
+    } finally {
+      liveConnecting = false;
+    }
+  }
+
+  function initLiveUi() {
+    if (!el.liveCard) return;
+    el.liveSeg.querySelectorAll('button').forEach((b) => {
+      b.addEventListener('click', () => {
+        el.liveSeg.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
+        liveKeep = b.dataset.k;
+        renderLive();
+      });
+    });
+    const cv = el.liveCanvas;
+    cv.addEventListener('wheel', (e) => {
+      const r = liveCurrentRange();
+      if (!r) return;
+      e.preventDefault();
+      const rect = cv.getBoundingClientRect();
+      const f = Math.max(0, Math.min(1, (e.clientX - rect.left - 2) / Math.max(1, rect.width - 4)));
+      zoomLive(e.deltaY > 0 ? 1.25 : 1 / 1.25, f);
+    }, { passive: false });
+    cv.addEventListener('pointerdown', (e) => {
+      const r = liveCurrentRange();
+      if (!r) return;
+      liveDrag = { id: e.pointerId, x: e.clientX, a: r.a, b: r.b };
+      try { cv.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+    });
+    cv.addEventListener('pointermove', (e) => {
+      if (!liveDrag || e.pointerId !== liveDrag.id) return;
+      const r = liveCurrentRange();
+      if (!r) return;
+      const rect = cv.getBoundingClientRect();
+      const pxPerMs = Math.max(1, rect.width - 4) / Math.max(1, liveDrag.b - liveDrag.a);
+      const dt = (liveDrag.x - e.clientX) / pxPerMs;
+      let a = liveDrag.a + dt;
+      let b = liveDrag.b + dt;
+      if (a < r.d0) { b += r.d0 - a; a = r.d0; }
+      if (b > r.d1) { a -= b - r.d1; b = r.d1; }
+      liveView = { a, b };
+      renderLive();
+    });
+    const endDrag = (e) => { if (liveDrag && e.pointerId === liveDrag.id) liveDrag = null; };
+    cv.addEventListener('pointerup', endDrag);
+    cv.addEventListener('pointercancel', endDrag);
+    cv.addEventListener('dblclick', () => { liveView = { a: null, b: null }; renderLive(); });
+    el.liveFit.addEventListener('click', () => { liveView = { a: null, b: null }; renderLive(); });
+    el.liveMinus.addEventListener('click', () => zoomLive(1.25, 0.5));
+    el.livePlus.addEventListener('click', () => zoomLive(1 / 1.25, 0.5));
+    window.addEventListener('resize', () => {
+      if (!el.liveCard.classList.contains('hidden')) renderLive();
+    });
+    const tick = () => {
+      el.liveClock.textContent = new Intl.DateTimeFormat('en-US', {
+        timeZone: 'America/New_York', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
+      }).format(new Date()) + ' ET';
+    };
+    tick();
+    setInterval(tick, 1000);
+    setInterval(() => {
+      if (!el.liveCard.classList.contains('hidden')) renderLive();
+    }, 5000);
+  }
+
+  function renderTab() {
+    if (!el.tabs) return;
+    document.querySelectorAll('#tabs .tab').forEach((b) => b.classList.toggle('on', b.dataset.tab === activeTab));
+    el.appCard.classList.toggle('hidden', activeTab !== 'pull');
+    el.liveCard.classList.toggle('hidden', activeTab !== 'live');
+    if (activeTab === 'live') renderLive();
+    else setPullLabel();
+  }
+
   const showLogin = (msg = '') => {
+    stopLive();
+    el.tabs?.classList.add('hidden');
+    el.liveCard?.classList.add('hidden');
     el.appCard.classList.add('hidden');
     el.loginCard.classList.remove('hidden');
     el.loginMsg.textContent = msg;
@@ -858,10 +1289,14 @@ function initUi() {
 
   const showApp = () => {
     el.loginCard.classList.add('hidden');
-    el.appCard.classList.remove('hidden');
+    el.tabs?.classList.remove('hidden');
     const until = fmtExp(token);
     el.meta.textContent = until ? `Charting token valid until ${until}` : 'Charting token loaded';
     setStatus('Ready', 'ready');
+    liveAuthFailed = false;
+    liveRetry = 0;
+    renderTab();
+    connectLive();
     syncFromCache();
   };
 
@@ -951,19 +1386,17 @@ function initUi() {
 
   function autoPullIfDue() {
     if (busy || document.hidden) return;
+    if (el.tabs?.classList.contains('hidden')) return;
     const hasSavedLogin = !!(get(K.email) && get(K.password));
     if (!token || decodeJwtExp(token) <= Date.now() + 60000) {
       if (!hasSavedLogin) {
-        if (!el.appCard.classList.contains('hidden')) {
-          token = '';
-          autoAttempted = '';
-          del(K.token);
-          showLogin('Session expired — log in again.');
-        }
+        token = '';
+        autoAttempted = '';
+        del(K.token);
+        showLogin('Session expired — log in again.');
         return;
       }
     }
-    if (el.appCard.classList.contains('hidden')) return;
     const due = slotFor(new Date());
     if (!needsRefresh(readCache(), due)) return;
     const key = `${due.date}|${due.phase}`;
@@ -1051,21 +1484,41 @@ function initUi() {
   el.email.addEventListener('keydown', (e) => { if (e.key === 'Enter') el.password.focus(); });
   el.pullBtn.addEventListener('click', () => doPull(false));
   el.copyBtn.addEventListener('click', copyBlock);
+  document.querySelectorAll('#tabs .tab').forEach((b) => {
+    b.addEventListener('click', () => {
+      activeTab = b.dataset.tab === 'live' ? 'live' : 'pull';
+      set(K.tab, activeTab);
+      renderTab();
+    });
+  });
   el.logoutBtn.addEventListener('click', () => {
     token = '';
     autoAttempted = '';
+    stopLive();
+    liveAuthFailed = false;
+    liveSeries = { NQ: [], SP: [], RU: [] };
+    lastArb = { NQ: null, SP: null, RU: null };
+    lastDD = { NQ: null, SP: null, RU: null };
+    liveView = { a: null, b: null };
     del(K.token);
     del(K.password);
     del(K.cache);
+    del(K.live);
+    if (liveSaveT) clearTimeout(liveSaveT);
+    liveSaveT = null;
     el.password.value = '';
     el.remember.checked = false;
     el.result.classList.add('hidden');
     el.warn.classList.add('hidden');
     el.cacheNote.textContent = '';
     el.log.textContent = '';
+    el.liveErr.textContent = '';
+    renderLive();
     showLogin('Logged out.');
   });
 
+  restoreLive();
+  initLiveUi();
   el.email.value = get(K.email);
   if (get(K.password)) {
     el.password.value = get(K.password);
@@ -1075,8 +1528,21 @@ function initUi() {
   else if (get(K.email) && get(K.password)) showLogin('Saved login found — tap Log in.');
   else showLogin();
 
-  setInterval(() => { if (!document.hidden) autoPullIfDue(); }, 15000);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) autoPullIfDue(); });
+  setInterval(() => {
+    if (document.hidden) return;
+    autoPullIfDue();
+    if (liveWanted && !liveWs) connectLive();
+  }, 15000);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      saveLive();
+    } else {
+      autoPullIfDue();
+      if (liveWanted && !liveWs) connectLive();
+      if (activeTab === 'live' && !el.liveCard.classList.contains('hidden')) renderLive();
+    }
+  });
+  window.addEventListener('pagehide', saveLive);
 }
 
 if (typeof document !== 'undefined') {
