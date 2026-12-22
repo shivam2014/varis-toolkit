@@ -14,6 +14,7 @@ for (const [name, src] of [['Vela', vela], ['plain', plain]]) {
     assert.match(src, /rthReqTime >= today0930/);
     assert.match(src, /rthOpen := rthReq/);
     assert.match(src, /ta\.valuewhen\(/);
+    assert.equal((src.match(/calc_bars_count = 4320/g) || []).length, 2, 'both 1m requests cap history');
   });
 
   test(`${name}: brackets are balanced`, () => {

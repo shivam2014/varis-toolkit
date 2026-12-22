@@ -323,11 +323,11 @@ sessLo := math.min(sessLo, low)
 rthReq = request.security(
     syminfo.tickerid, "1",
     ta.valuewhen(hour(time, "America/New_York") * 60 + minute(time, "America/New_York") == 570, open, 0),
-    gaps = barmerge.gaps_off, lookahead = barmerge.lookahead_off)
+    gaps = barmerge.gaps_off, lookahead = barmerge.lookahead_off, calc_bars_count = 4320)
 rthReqTime = request.security(
     syminfo.tickerid, "1",
     ta.valuewhen(hour(time, "America/New_York") * 60 + minute(time, "America/New_York") == 570, time, 0),
-    gaps = barmerge.gaps_off, lookahead = barmerge.lookahead_off)
+    gaps = barmerge.gaps_off, lookahead = barmerge.lookahead_off, calc_bars_count = 4320)
 int today0930 = timestamp("America/New_York", year(time, "America/New_York"), month(time, "America/New_York"), dayofmonth(time, "America/New_York"), 9, 30)
 var float rthOpen = na
 if newDay
