@@ -318,11 +318,23 @@ sessHi := math.max(sessHi, high)
 sessLo := math.min(sessLo, low)
 
 // ── RTH open, prev close, half gap ───────────────────────────────────────────
+// Use the actual 09:30 ET print from 1-minute data: the first chart bar inside
+// RTH is not the 09:30 bar on higher timeframes (a 4h bar can start at 10:00).
+rthReq = request.security(
+    syminfo.tickerid, "1",
+    ta.valuewhen(hour(time, "America/New_York") * 60 + minute(time, "America/New_York") == 570, open, 0),
+    gaps = barmerge.gaps_off, lookahead = barmerge.lookahead_off)
+rthReqTime = request.security(
+    syminfo.tickerid, "1",
+    ta.valuewhen(hour(time, "America/New_York") * 60 + minute(time, "America/New_York") == 570, time, 0),
+    gaps = barmerge.gaps_off, lookahead = barmerge.lookahead_off)
+int today0930 = timestamp("America/New_York", year(time, "America/New_York"), month(time, "America/New_York"), dayofmonth(time, "America/New_York"), 9, 30)
 var float rthOpen = na
 if newDay
     rthOpen := na
-if isRTH and na(rthOpen)
-    rthOpen := open
+bool freshRthOpen = isRTH and not na(rthReq) and rthReq > 0 and not na(rthReqTime) and rthReqTime >= today0930
+if freshRthOpen and na(rthOpen)
+    rthOpen := rthReq
 
 prevClose = not na(dDDu) and not na(dDDl) ? (dDDu + dDDl) / 2 : na
 halfGap   = not na(prevClose) and not na(rthOpen) ? (prevClose + rthOpen) / 2 : na

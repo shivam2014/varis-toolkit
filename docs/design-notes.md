@@ -47,12 +47,21 @@ The puller's choice travels as **field 13** so the chart obeys it. Price-nearest
 
 ## HP/MHP scaling
 
+The platform scales the 09:30 ETF book by the **open pair**, the futures 09:30 ET print over the ETF 09:30 open:
+
 ```
-futuresHP  = floor( etfHP  × (chosenClose / PrevDayClose), tickSize )
-futuresMHP = floor( etfMHP × (chosenClose / PrevDayClose), tickSize )
+ratio     = futuresRthOpen / etfOpen
+futuresHP  = floor( etfHP  × ratio, tickSize )
+futuresMHP = floor( etfMHP × ratio, tickSize )
 ```
 
-`PrevDayClose` comes from the same `/hpa` record as the HP value, so the pair is sampled at one minute. `chosenClose` is the contract chosen above — this is why the DD band, HP and MHP can never belong to different months.
+Example from 2026-12-22 NQ: QQQ HP 667.5, MHP 670, QQQ Open 670.19, NQ 09:30 open 27858.5 gives 27746.7 and 27850.6, the values on the Rocket Scooter platform.
+
+Fields 6/7 of the block still carry a close-over-prior-close fallback (`etfHP × chosenClose / PrevDayClose`, 27731.75 and 27835.5 that day). The chart prefers the raw ETF fields 13/14/16 and computes the open ratio itself, so the fallback is not the plotted value once raw fields exist.
+
+The RTH open must come from 1-minute data. Taking `open` from the first chart bar whose timestamp is inside RTH breaks on higher timeframes: on a 4h chart that bar can start at 10:00 ET, so its open was 27740.8 instead of the 09:30 print 27858.5. That produced QQQ Open 27740.8, HP 27629.4 and MHP 27732.6, while the same chart on 1m or 5m matched the platform. ES on 5m matched because 5m bars include the 09:30 bar. Both indicators now request the 09:30 ET 1-minute open and its timestamp, and only accept it once the timestamp belongs to the current session.
+
+`PrevDayClose` comes from the same `/hpa` record as the HP value, so the pair is sampled at one minute. `chosenClose` is the contract chosen above, which keeps the DD band on the same contract.
 
 ## `/hpa` expiry trap
 

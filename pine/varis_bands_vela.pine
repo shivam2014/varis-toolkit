@@ -403,6 +403,19 @@ sessHi := math.max(sessHi, high)
 sessLo := math.min(sessLo, low)
 
 // ── RTH open, prev close, half gap ───────────────────────────────────────────
+// Read the actual 09:30 ET opening print from 1-minute data. Taking `open` at
+// the first bar whose timestamp falls inside RTH breaks on higher timeframes:
+// a 4h bar can start at 10:00 ET, so its open is not the 09:30 print and every
+// open-scaled level (QQQ Open, HP, MHP, HG and zones) drifts.
+rthReq = request.security(
+    syminfo.tickerid, "1",
+    ta.valuewhen(hour(time, "America/New_York") * 60 + minute(time, "America/New_York") == 570, open, 0),
+    gaps = barmerge.gaps_off, lookahead = barmerge.lookahead_off)
+rthReqTime = request.security(
+    syminfo.tickerid, "1",
+    ta.valuewhen(hour(time, "America/New_York") * 60 + minute(time, "America/New_York") == 570, time, 0),
+    gaps = barmerge.gaps_off, lookahead = barmerge.lookahead_off)
+int today0930 = timestamp(nyTz, etYear, etMonth, etDay, 9, 30)
 var float rthOpen = na
 var int   rthStart = na
 var int   rthBar   = na
@@ -410,9 +423,11 @@ if newDay
     rthOpen := na
     rthStart := na
     rthBar := na
-if isRTH and na(rthOpen)
-    rthOpen := open
-    rthStart := time
+// Ignore yesterday's 09:30 print while waiting for today's 09:30 bar.
+bool freshRthOpen = isRTH and not na(rthReq) and rthReq > 0 and not na(rthReqTime) and rthReqTime >= today0930
+if freshRthOpen and na(rthOpen)
+    rthOpen := rthReq
+    rthStart := rthReqTime
     rthBar := bar_index
 
 
