@@ -40,7 +40,7 @@ public class MainActivity extends Activity {
         scroll.addView(root);
 
         TextView title = new TextView(this);
-        title.setText("VARIS Overlay");
+        title.setText("VARIS Overlay 1.1");
         title.setTextColor(Color.parseColor("#f2f6fb"));
         title.setTextSize(26);
         title.setTypeface(Typeface.DEFAULT_BOLD);
@@ -143,6 +143,7 @@ public class MainActivity extends Activity {
         Intent i = new Intent(this, VarisOverlayService.class);
         startForegroundService(i);
         Toast.makeText(this, "VARIS overlay started. Open NinjaTrader or Tradovate.", Toast.LENGTH_LONG).show();
+        startBtn.postDelayed(this::updateStatus, 800);
         updateStatus();
     }
 

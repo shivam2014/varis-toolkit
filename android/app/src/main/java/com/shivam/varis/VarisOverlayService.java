@@ -8,6 +8,7 @@ import android.app.Service;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Intent;
+import android.content.pm.ApplicationInfo;
 import android.content.pm.ServiceInfo;
 import android.content.res.Configuration;
 import android.graphics.Color;
@@ -40,7 +41,7 @@ public class VarisOverlayService extends Service {
     private static final String CHANNEL_ID = "varis_overlay";
     private static final int NOTIF_ID = 41;
     private static final String ACTION_STOP = "com.shivam.varis.STOP";
-    private static final String URL = "https://shivam2014.github.io/varis-pull/?overlay=1";
+    private static final String URL = "https://shivam2014.github.io/varis-pull/?overlay=1&v=2";
 
     private static volatile boolean running = false;
 
@@ -246,6 +247,9 @@ public class VarisOverlayService extends Service {
         root.addView(bar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40)));
 
         webView = new WebView(this);
+        if ((getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
+            WebView.setWebContentsDebuggingEnabled(true);
+        }
         webView.setBackgroundColor(Color.parseColor("#0d1117"));
         WebSettings s = webView.getSettings();
         s.setJavaScriptEnabled(true);
@@ -256,6 +260,7 @@ public class VarisOverlayService extends Service {
         s.setDisplayZoomControls(false);
         s.setMediaPlaybackRequiresUserGesture(false);
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        s.setCacheMode(WebSettings.LOAD_NO_CACHE);
         webView.setFocusable(true);
         webView.setFocusableInTouchMode(true);
         webView.setVerticalScrollBarEnabled(false);
