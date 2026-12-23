@@ -40,7 +40,7 @@ public class MainActivity extends Activity {
         scroll.addView(root);
 
         TextView title = new TextView(this);
-        title.setText("VARIS Overlay 1.1");
+        title.setText("VARIS Overlay 1.2");
         title.setTextColor(Color.parseColor("#f2f6fb"));
         title.setTextSize(26);
         title.setTypeface(Typeface.DEFAULT_BOLD);

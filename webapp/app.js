@@ -1099,6 +1099,8 @@ function initUi() {
     const line = (key) => {
       ctx.strokeStyle = LIVE_COLORS[key];
       ctx.lineWidth = 1.6;
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
       ctx.beginPath();
       let started = false;
       for (const p of s) {
@@ -1111,6 +1113,36 @@ function initUi() {
       ctx.stroke();
     };
     line('HG'); line('MHP'); line('HP');
+    for (const key of ['HG', 'MHP', 'HP']) {
+      for (let i = s.length - 1; i >= 0; i--) {
+        const p = s[i];
+        if (p.t < v0) break;
+        if (p.t > v1) continue;
+        ctx.fillStyle = LIVE_COLORS[key];
+        ctx.beginPath();
+        ctx.arc(x(p.t), y(p[key]), 2.2, 0, Math.PI * 2);
+        ctx.fill();
+        break;
+      }
+    }
+    ctx.fillStyle = 'rgba(13,18,25,0.86)';
+    ctx.fillRect(4, 4, 122, 16);
+    let lx = 8;
+    ctx.font = '9px -apple-system, Helvetica, Arial';
+    ctx.textAlign = 'left';
+    for (const item of [['HG', '#7fb2ff'], ['MHP', '#f0a020'], ['HP', '#b8c0cc']]) {
+      ctx.fillStyle = item[1];
+      ctx.fillRect(lx, 11, 9, 2);
+      ctx.fillStyle = '#a9b8c8';
+      ctx.fillText(item[0], lx + 12, 15);
+      lx += 40;
+    }
+    ctx.font = '8px -apple-system, Helvetica, Arial';
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#5f7287';
+    ctx.fillText('+' + yMax, W - 4, 12);
+    ctx.fillText('0', W - 4, mid + 3);
+    ctx.fillText('-' + yMax, W - 4, PH - 4);
     liveDrawAxis(ctx, W, H, AX, v0, v1);
   }
 

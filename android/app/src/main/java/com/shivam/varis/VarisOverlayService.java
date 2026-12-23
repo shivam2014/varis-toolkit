@@ -8,6 +8,7 @@ import android.app.Service;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.ServiceInfo;
 import android.content.res.Configuration;
@@ -33,6 +34,7 @@ import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -41,22 +43,26 @@ public class VarisOverlayService extends Service {
     private static final String CHANNEL_ID = "varis_overlay";
     private static final int NOTIF_ID = 41;
     private static final String ACTION_STOP = "com.shivam.varis.STOP";
-    private static final String URL = "https://shivam2014.github.io/varis-pull/?overlay=1&v=2";
+    private static final String URL = "https://shivam2014.github.io/varis-pull/?overlay=1&v=3";
 
     private static volatile boolean running = false;
 
     private WindowManager wm;
     private Handler handler;
+    private SharedPreferences prefs;
     private View bubble;
     private View panel;
     private WebView webView;
     private WindowManager.LayoutParams bubbleParams;
     private WindowManager.LayoutParams panelParams;
     private boolean panelOpen = false;
+    private boolean manualSize = false;
     private int screenW;
     private int screenH;
     private int bubbleW;
     private int bubbleH;
+    private int maxPanelW;
+    private int maxPanelH;
     private int panelW;
     private int panelH;
     private float downX;
@@ -74,6 +80,7 @@ public class VarisOverlayService extends Service {
         super.onCreate();
         running = true;
         handler = new Handler(Looper.getMainLooper());
+        prefs = getSharedPreferences("varis_overlay", MODE_PRIVATE);
         wm = (WindowManager) getSystemService(WINDOW_SERVICE);
         createChannel();
         if (Build.VERSION.SDK_INT >= 34) {
@@ -112,13 +119,13 @@ public class VarisOverlayService extends Service {
         if (panel != null) {
             panelParams.width = panelW;
             panelParams.height = panelH;
-            panelParams.x = (screenW - panelW) / 2;
-            panelParams.y = dp(48);
+            panelParams.x = clampInt(panelParams.x, 0, Math.max(0, screenW - panelW));
+            panelParams.y = clampInt(panelParams.y, 0, Math.max(0, screenH - panelH));
             wm.updateViewLayout(panel, panelParams);
         }
         if (bubble != null) {
-            bubbleParams.x = clamp(bubbleParams.x, 0, Math.max(0, screenW - bubbleW));
-            bubbleParams.y = clamp(bubbleParams.y, 0, Math.max(0, screenH - bubbleH));
+            bubbleParams.x = clampInt(bubbleParams.x, 0, Math.max(0, screenW - bubbleW));
+            bubbleParams.y = clampInt(bubbleParams.y, 0, Math.max(0, screenH - bubbleH));
             wm.updateViewLayout(bubble, bubbleParams);
         }
     }
@@ -147,6 +154,10 @@ public class VarisOverlayService extends Service {
             }
             webView = null;
         }
+        try {
+            stopForeground(STOP_FOREGROUND_REMOVE);
+        } catch (Exception ignored) {
+        }
         super.onDestroy();
     }
 
@@ -157,8 +168,18 @@ public class VarisOverlayService extends Service {
         screenH = dm.heightPixels;
         bubbleW = dp(46);
         bubbleH = dp(58);
-        panelW = Math.min(screenW - dp(16), dp(380));
-        panelH = Math.min(screenH - dp(96), dp(640));
+        maxPanelW = Math.max(dp(280), screenW - dp(16));
+        maxPanelH = Math.max(dp(300), screenH - dp(96));
+        manualSize = prefs.getBoolean("manual_size", false);
+        int sw = prefs.getInt("panel_w", 0);
+        int sh = prefs.getInt("panel_h", 0);
+        if (manualSize && sw > 0 && sh > 0) {
+            panelW = clampInt(sw, dp(280), maxPanelW);
+            panelH = clampInt(sh, dp(300), maxPanelH);
+        } else {
+            panelW = Math.min(maxPanelW, dp(380));
+            panelH = Math.min(maxPanelH, dp(640));
+        }
     }
 
     private void createBubble() {
@@ -189,12 +210,16 @@ public class VarisOverlayService extends Service {
                         int dx = Math.round(e.getRawX() - downX);
                         int dy = Math.round(e.getRawY() - downY);
                         if (Math.abs(dx) > dp(6) || Math.abs(dy) > dp(6)) moved = true;
-                        bubbleParams.x = clamp(startX + dx, 0, Math.max(0, screenW - bubbleW));
-                        bubbleParams.y = clamp(startY + dy, 0, Math.max(0, screenH - bubbleH));
+                        bubbleParams.x = clampInt(startX + dx, 0, Math.max(0, screenW - bubbleW));
+                        bubbleParams.y = clampInt(startY + dy, 0, Math.max(0, screenH - bubbleH));
                         wm.updateViewLayout(bubble, bubbleParams);
                         return true;
                     case MotionEvent.ACTION_UP:
-                        if (!moved) togglePanel();
+                        if (moved) {
+                            prefs.edit().putInt("bubble_x", bubbleParams.x).putInt("bubble_y", bubbleParams.y).apply();
+                        } else {
+                            togglePanel();
+                        }
                         return true;
                     default:
                         return false;
@@ -210,13 +235,14 @@ public class VarisOverlayService extends Service {
                         | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
                 PixelFormat.TRANSLUCENT);
         bubbleParams.gravity = Gravity.TOP | Gravity.START;
-        bubbleParams.x = screenW - bubbleW - dp(4);
-        bubbleParams.y = screenH / 2;
+        int bx = prefs.getInt("bubble_x", screenW - bubbleW - dp(4));
+        int by = prefs.getInt("bubble_y", screenH / 2);
+        bubbleParams.x = clampInt(bx, 0, Math.max(0, screenW - bubbleW));
+        bubbleParams.y = clampInt(by, 0, Math.max(0, screenH - bubbleH));
     }
 
     private void createPanel() {
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
+        FrameLayout root = new FrameLayout(this);
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(Color.parseColor("#0d1117"));
         bg.setCornerRadius(dp(16));
@@ -224,27 +250,85 @@ public class VarisOverlayService extends Service {
         root.setBackground(bg);
         root.setClipToOutline(true);
 
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setLayoutParams(new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setBackgroundColor(Color.parseColor("#11161f"));
-        bar.setPadding(dp(12), 0, dp(8), 0);
+        bar.setPadding(dp(12), 0, dp(4), 0);
+
+        LinearLayout dragArea = new LinearLayout(this);
+        dragArea.setOrientation(LinearLayout.HORIZONTAL);
+        dragArea.setGravity(Gravity.CENTER_VERTICAL);
+        dragArea.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
 
         TextView title = new TextView(this);
         title.setText("VARIS");
         title.setTextColor(Color.parseColor("#e7eff9"));
         title.setTextSize(14);
         title.setTypeface(Typeface.DEFAULT_BOLD);
-        bar.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        dragArea.addView(title);
+
+        TextView dragHint = new TextView(this);
+        dragHint.setText("  drag");
+        dragHint.setTextColor(Color.parseColor("#5f738a"));
+        dragHint.setTextSize(10);
+        dragArea.addView(dragHint);
+        dragArea.setOnTouchListener(new View.OnTouchListener() {
+            float startTouchX;
+            float startTouchY;
+            int startPanelX;
+            int startPanelY;
+
+            @Override
+            public boolean onTouch(View view, MotionEvent e) {
+                switch (e.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        startTouchX = e.getRawX();
+                        startTouchY = e.getRawY();
+                        startPanelX = panelParams.x;
+                        startPanelY = panelParams.y;
+                        return true;
+                    case MotionEvent.ACTION_MOVE:
+                        panelParams.x = clampInt(startPanelX + Math.round(e.getRawX() - startTouchX),
+                                0, Math.max(0, screenW - panelParams.width));
+                        panelParams.y = clampInt(startPanelY + Math.round(e.getRawY() - startTouchY),
+                                0, Math.max(0, screenH - panelParams.height));
+                        wm.updateViewLayout(panel, panelParams);
+                        return true;
+                    case MotionEvent.ACTION_UP:
+                        prefs.edit().putInt("panel_x", panelParams.x).putInt("panel_y", panelParams.y).apply();
+                        return true;
+                    default:
+                        return false;
+                }
+            }
+        });
+        bar.addView(dragArea);
 
         TextView hide = new TextView(this);
         hide.setText("Hide");
         hide.setTextColor(Color.parseColor("#9fc3f0"));
         hide.setTextSize(13);
-        hide.setPadding(dp(12), dp(8), dp(12), dp(8));
+        hide.setPadding(dp(10), dp(8), dp(10), dp(8));
         hide.setOnClickListener(v -> closePanel());
         bar.addView(hide);
-        root.addView(bar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40)));
+
+        TextView close = new TextView(this);
+        close.setText("×");
+        close.setTextColor(Color.parseColor("#ef9a9a"));
+        close.setTextSize(20);
+        close.setPadding(dp(10), dp(2), dp(10), dp(6));
+        close.setOnClickListener(v -> {
+            Toast.makeText(VarisOverlayService.this, "VARIS overlay closed", Toast.LENGTH_SHORT).show();
+            stopSelf();
+        });
+        bar.addView(close);
+        content.addView(bar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40)));
 
         webView = new WebView(this);
         if ((getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
@@ -286,7 +370,56 @@ public class VarisOverlayService extends Service {
         });
         webView.setWebChromeClient(new WebChromeClient());
         webView.addJavascriptInterface(new Bridge(), "VarisBridge");
-        root.addView(webView, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        content.addView(webView, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        root.addView(content);
+
+        TextView grip = new TextView(this);
+        grip.setText("◢");
+        grip.setTextColor(Color.parseColor("#7f95ad"));
+        grip.setTextSize(15);
+        grip.setGravity(Gravity.CENTER);
+        FrameLayout.LayoutParams glp = new FrameLayout.LayoutParams(dp(34), dp(34), Gravity.BOTTOM | Gravity.END);
+        grip.setLayoutParams(glp);
+        grip.setOnTouchListener(new View.OnTouchListener() {
+            float startTouchX;
+            float startTouchY;
+            int startW;
+            int startH;
+
+            @Override
+            public boolean onTouch(View view, MotionEvent e) {
+                switch (e.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        startTouchX = e.getRawX();
+                        startTouchY = e.getRawY();
+                        startW = panelParams.width;
+                        startH = panelParams.height;
+                        return true;
+                    case MotionEvent.ACTION_MOVE:
+                        int nw = clampInt(startW + Math.round(e.getRawX() - startTouchX), dp(280), maxPanelW);
+                        int nh = clampInt(startH + Math.round(e.getRawY() - startTouchY), dp(300), maxPanelH);
+                        panelParams.width = nw;
+                        panelParams.height = nh;
+                        panelParams.x = clampInt(panelParams.x, 0, Math.max(0, screenW - nw));
+                        panelParams.y = clampInt(panelParams.y, 0, Math.max(0, screenH - nh));
+                        wm.updateViewLayout(panel, panelParams);
+                        manualSize = true;
+                        return true;
+                    case MotionEvent.ACTION_UP:
+                        prefs.edit()
+                                .putInt("panel_w", panelParams.width)
+                                .putInt("panel_h", panelParams.height)
+                                .putBoolean("manual_size", true)
+                                .putInt("panel_x", panelParams.x)
+                                .putInt("panel_y", panelParams.y)
+                                .apply();
+                        return true;
+                    default:
+                        return false;
+                }
+            }
+        });
+        root.addView(grip);
 
         panel = root;
         panelParams = new WindowManager.LayoutParams(
@@ -298,8 +431,8 @@ public class VarisOverlayService extends Service {
                         | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
                 PixelFormat.TRANSLUCENT);
         panelParams.gravity = Gravity.TOP | Gravity.START;
-        panelParams.x = (screenW - panelW) / 2;
-        panelParams.y = dp(48);
+        panelParams.x = clampInt(prefs.getInt("panel_x", (screenW - panelW) / 2), 0, Math.max(0, screenW - panelW));
+        panelParams.y = clampInt(prefs.getInt("panel_y", dp(48)), 0, Math.max(0, screenH - panelH));
         panelParams.alpha = 0f;
         panelParams.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN
                 | WindowManager.LayoutParams.SOFT_INPUT_STATE_UNSPECIFIED;
@@ -366,11 +499,11 @@ public class VarisOverlayService extends Service {
         @JavascriptInterface
         public void resize(final float heightDp) {
             handler.post(() -> {
-                if (panel == null) return;
-                int maxH = Math.min(screenH - dp(96), dp(640));
-                int want = Math.max(dp(260), Math.min(maxH, dp((int) Math.ceil(heightDp)) + dp(40)));
+                if (panel == null || manualSize) return;
+                int want = clampInt(dp((int) Math.ceil(heightDp)) + dp(40), dp(260), maxPanelH);
                 if (Math.abs(want - panelParams.height) > dp(2)) {
                     panelParams.height = want;
+                    panelParams.y = clampInt(panelParams.y, 0, Math.max(0, screenH - want));
                     wm.updateViewLayout(panel, panelParams);
                 }
             });
@@ -403,7 +536,7 @@ public class VarisOverlayService extends Service {
                 .build();
     }
 
-    private int clamp(int v, int lo, int hi) {
+    private int clampInt(int v, int lo, int hi) {
         return Math.max(lo, Math.min(hi, v));
     }
 
