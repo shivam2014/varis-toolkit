@@ -1021,6 +1021,17 @@ function initUi() {
   function renderLive() {
     const s = liveSeries[liveKeep];
     const last = s[s.length - 1] || {};
+    if (liveStatus === 'live') {
+      const et = etParts(new Date());
+      const rth = isWeekday(et.dow) && et.mins >= HP_OPEN_MINS && et.mins < HP_CLOSE_MINS;
+      el.liveStatus.textContent = rth
+        ? 'live'
+        : !isWeekday(et.dow)
+          ? 'market closed'
+          : et.mins < HP_OPEN_MINS
+            ? 'premarket · RTH at 09:30 ET'
+            : 'after hours · RTH closed';
+    }
     el.lvHG.textContent = 'HG ' + fmtLive(last.HG);
     el.lvMHP.textContent = 'MHP ' + fmtLive(last.MHP);
     el.lvHP.textContent = 'HP ' + fmtLive(last.HP);
@@ -1055,7 +1066,17 @@ function initUi() {
     ctx.beginPath(); ctx.moveTo(0, mid); ctx.lineTo(W, mid); ctx.stroke();
     ctx.setLineDash([]);
 
-    if (s.length < 2) { liveDrawAxis(ctx, W, H, AX, null, null); return; }
+    if (s.length < 2) {
+      const et = etParts(new Date());
+      const rth = isWeekday(et.dow) && et.mins >= HP_OPEN_MINS && et.mins < HP_CLOSE_MINS;
+      ctx.fillStyle = '#6f8399';
+      ctx.font = '11px -apple-system, Helvetica, Arial';
+      ctx.textAlign = 'center';
+      ctx.fillText(rth ? 'Waiting for the first RTH point' : 'RS Live records during RTH', W / 2, mid - 4);
+      ctx.fillText('09:30–16:00 ET', W / 2, mid + 12);
+      liveDrawAxis(ctx, W, H, AX, null, null);
+      return;
+    }
     const d0 = s[0].t, d1 = s[s.length - 1].t;
     const def = liveDefaultRange(d0, d1);
     let v0 = liveView.a == null ? def.a : liveView.a;
@@ -1532,6 +1553,20 @@ function initUi() {
 
   restoreLive();
   initLiveUi();
+  if (overlayMode && window.VarisBridge && typeof window.VarisBridge.resize === 'function') {
+    const sendOverlayHeight = () => {
+      const m = document.querySelector('main');
+      if (!m) return;
+      try { window.VarisBridge.resize(Math.ceil(m.getBoundingClientRect().height)); } catch { /* ignore */ }
+    };
+    if (typeof ResizeObserver !== 'undefined') {
+      const m = document.querySelector('main');
+      if (m) new ResizeObserver(sendOverlayHeight).observe(m);
+    }
+    window.addEventListener('resize', sendOverlayHeight);
+    setTimeout(sendOverlayHeight, 120);
+    setTimeout(sendOverlayHeight, 800);
+  }
   el.email.value = get(K.email);
   if (get(K.password)) {
     el.password.value = get(K.password);

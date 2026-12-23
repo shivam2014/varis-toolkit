@@ -357,6 +357,19 @@ public class VarisOverlayService extends Service {
         public void hide() {
             handler.post(() -> closePanel());
         }
+
+        @JavascriptInterface
+        public void resize(final float heightDp) {
+            handler.post(() -> {
+                if (panel == null) return;
+                int maxH = Math.min(screenH - dp(96), dp(640));
+                int want = Math.max(dp(260), Math.min(maxH, dp((int) Math.ceil(heightDp)) + dp(40)));
+                if (Math.abs(want - panelParams.height) > dp(2)) {
+                    panelParams.height = want;
+                    wm.updateViewLayout(panel, panelParams);
+                }
+            });
+        }
     }
 
     private void createChannel() {
