@@ -10,6 +10,7 @@ A small companion APK for Android 8.0+ that floats the VARIS Pull and RS Live pa
 - Switch to Pull to get the block; **Copy block** uses the native clipboard bridge.
 - **Hide** collapses the panel back to the bubble without killing the WebView, so RS Live keeps recording during RTH.
 - A foreground service keeps the connection alive while switching between apps.
+- Starts automatically when you open the app, once overlay permission is granted. Starting after a phone reboot is a separate opt-in checkbox in the app, off by default.
 - A notification action stops the overlay.
 
 ## Build

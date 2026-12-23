@@ -523,7 +523,7 @@ public class VarisOverlayService extends Service {
         PendingIntent sp = PendingIntent.getService(this, 1, stop,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         return new Notification.Builder(this, CHANNEL_ID)
-                .setSmallIcon(android.R.drawable.ic_dialog_info)
+                .setSmallIcon(R.drawable.ic_launcher_foreground)
                 .setContentTitle("VARIS overlay running")
                 .setContentText("Tap the red V tab over NinjaTrader, Tradovate or Vela.")
                 .setContentIntent(pi)

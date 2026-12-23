@@ -14,6 +14,7 @@ import android.provider.Settings;
 import android.view.View;
 import android.view.Window;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -23,6 +24,8 @@ public class MainActivity extends Activity {
     private TextView status;
     private Button permBtn;
     private Button startBtn;
+    private CheckBox autoStartBox;
+    private CheckBox bootStartBox;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -40,7 +43,7 @@ public class MainActivity extends Activity {
         scroll.addView(root);
 
         TextView title = new TextView(this);
-        title.setText("VARIS Overlay 1.4");
+        title.setText("VARIS Overlay 1.5");
         title.setTextColor(Color.parseColor("#f2f6fb"));
         title.setTextSize(26);
         title.setTypeface(Typeface.DEFAULT_BOLD);
@@ -58,7 +61,26 @@ public class MainActivity extends Activity {
         status.setPadding(dp(12), dp(12), dp(12), dp(12));
         status.setBackground(rounded(Color.parseColor("#111c2b"), Color.parseColor("#2a3a4f"), 12));
         root.addView(status);
-        root.addView(spacer(16));
+        root.addView(spacer(10));
+
+        autoStartBox = new CheckBox(this);
+        autoStartBox.setText("Start overlay when app opens");
+        autoStartBox.setTextColor(Color.parseColor("#d8dfe7"));
+        autoStartBox.setTextSize(14);
+        autoStartBox.setChecked(getSharedPreferences("varis_overlay", MODE_PRIVATE).getBoolean("auto_start", true));
+        autoStartBox.setOnCheckedChangeListener((b, checked) ->
+                getSharedPreferences("varis_overlay", MODE_PRIVATE).edit().putBoolean("auto_start", checked).apply());
+        root.addView(autoStartBox);
+
+        bootStartBox = new CheckBox(this);
+        bootStartBox.setText("Start overlay after phone reboot (opt-in)");
+        bootStartBox.setTextColor(Color.parseColor("#d8dfe7"));
+        bootStartBox.setTextSize(14);
+        bootStartBox.setChecked(getSharedPreferences("varis_overlay", MODE_PRIVATE).getBoolean("auto_start_boot", false));
+        bootStartBox.setOnCheckedChangeListener((b, checked) ->
+                getSharedPreferences("varis_overlay", MODE_PRIVATE).edit().putBoolean("auto_start_boot", checked).apply());
+        root.addView(bootStartBox);
+        root.addView(spacer(8));
 
         permBtn = button("1. Allow display over other apps", false);
         permBtn.setOnClickListener(v -> openOverlaySettings());
@@ -102,12 +124,24 @@ public class MainActivity extends Activity {
                 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 7);
         }
+        maybeAutoStart();
     }
 
     @Override
     protected void onResume() {
         super.onResume();
         updateStatus();
+        maybeAutoStart();
+    }
+
+    private void maybeAutoStart() {
+        if (autoStartBox == null || !autoStartBox.isChecked()) return;
+        if (!Settings.canDrawOverlays(this) || VarisOverlayService.isRunning()) return;
+        try {
+            startForegroundService(new Intent(this, VarisOverlayService.class));
+            startBtn.postDelayed(this::updateStatus, 800);
+        } catch (Exception ignored) {
+        }
     }
 
     private void updateStatus() {
