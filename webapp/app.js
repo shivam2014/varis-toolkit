@@ -799,6 +799,9 @@ function initUi() {
   };
   if (!el.loginCard) return;
 
+  const overlayMode = new URLSearchParams(location.search).has('overlay');
+  if (overlayMode) document.documentElement.classList.add('overlay');
+
   const K = {
     token: 'varis.web.token', email: 'varis.web.email',
     password: 'varis.web.password', cache: 'varis.web.cache',
@@ -881,7 +884,9 @@ function initUi() {
   let liveAuthFailed = false;
   let liveConnecting = false;
   let liveStatus = 'idle';
-  let activeTab = (get(K.tab) === 'live' || location.hash === '#live') ? 'live' : 'pull';
+  let activeTab = overlayMode
+    ? (location.hash === '#pull' ? 'pull' : 'live')
+    : (get(K.tab) === 'live' || location.hash === '#live') ? 'live' : 'pull';
 
   function saveLive() {
     if (liveSaveT) { clearTimeout(liveSaveT); liveSaveT = null; }
@@ -1337,11 +1342,19 @@ function initUi() {
     if (!text) return;
     let ok = false;
     try {
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        await navigator.clipboard.writeText(text);
+      if (window.VarisBridge && typeof window.VarisBridge.copy === 'function') {
+        window.VarisBridge.copy(text);
         ok = true;
       }
     } catch { /* fall through */ }
+    if (!ok) {
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(text);
+          ok = true;
+        }
+      } catch { /* fall through */ }
+    }
     if (!ok) {
       try {
         el.block.focus();
