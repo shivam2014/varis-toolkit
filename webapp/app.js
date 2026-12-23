@@ -1609,13 +1609,17 @@ function initUi() {
       if (!m) return;
       try { window.VarisBridge.resize(Math.ceil(m.getBoundingClientRect().height)); } catch { /* ignore */ }
     };
+    const updateOverlayCompact = () => {
+      document.documentElement.classList.toggle('compact', window.innerHeight < 340);
+      sendOverlayHeight();
+    };
     if (typeof ResizeObserver !== 'undefined') {
       const m = document.querySelector('main');
       if (m) new ResizeObserver(sendOverlayHeight).observe(m);
     }
-    window.addEventListener('resize', sendOverlayHeight);
-    setTimeout(sendOverlayHeight, 120);
-    setTimeout(sendOverlayHeight, 800);
+    window.addEventListener('resize', updateOverlayCompact);
+    setTimeout(updateOverlayCompact, 120);
+    setTimeout(updateOverlayCompact, 800);
   }
   el.email.value = get(K.email);
   if (get(K.password)) {

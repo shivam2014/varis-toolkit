@@ -43,7 +43,7 @@ public class VarisOverlayService extends Service {
     private static final String CHANNEL_ID = "varis_overlay";
     private static final int NOTIF_ID = 41;
     private static final String ACTION_STOP = "com.shivam.varis.STOP";
-    private static final String URL = "https://shivam2014.github.io/varis-pull/?overlay=1&v=4";
+    private static final String URL = "https://shivam2014.github.io/varis-pull/?overlay=1&v=5";
 
     private static volatile boolean running = false;
 
@@ -56,7 +56,6 @@ public class VarisOverlayService extends Service {
     private WindowManager.LayoutParams bubbleParams;
     private WindowManager.LayoutParams panelParams;
     private boolean panelOpen = false;
-    private boolean manualSize = false;
     private int screenW;
     private int screenH;
     private int bubbleW;
@@ -170,16 +169,9 @@ public class VarisOverlayService extends Service {
         bubbleH = dp(58);
         maxPanelW = Math.max(dp(280), screenW - dp(16));
         maxPanelH = Math.max(dp(300), screenH - dp(96));
-        manualSize = prefs.getBoolean("manual_size", false);
         int sw = prefs.getInt("panel_w", 0);
-        int sh = prefs.getInt("panel_h", 0);
-        if (manualSize && sw > 0 && sh > 0) {
-            panelW = clampInt(sw, dp(280), maxPanelW);
-            panelH = clampInt(sh, dp(300), maxPanelH);
-        } else {
-            panelW = Math.min(maxPanelW, dp(380));
-            panelH = Math.min(maxPanelH, dp(640));
-        }
+        panelW = sw > 0 ? clampInt(sw, dp(240), maxPanelW) : Math.min(maxPanelW, dp(380));
+        panelH = Math.min(maxPanelH, dp(640));
     }
 
     private void createBubble() {
@@ -404,20 +396,17 @@ public class VarisOverlayService extends Service {
                         startH = panelParams.height;
                         return true;
                     case MotionEvent.ACTION_MOVE:
-                        int nw = clampInt(startW + Math.round(e.getRawX() - startTouchX), dp(280), maxPanelW);
-                        int nh = clampInt(startH + Math.round(e.getRawY() - startTouchY), dp(300), maxPanelH);
+                        int nw = clampInt(startW + Math.round(e.getRawX() - startTouchX), dp(240), maxPanelW);
+                        int nh = clampInt(startH + Math.round(e.getRawY() - startTouchY), dp(120), maxPanelH);
                         panelParams.width = nw;
                         panelParams.height = nh;
                         panelParams.x = clampInt(panelParams.x, 0, Math.max(0, screenW - nw));
                         panelParams.y = clampInt(panelParams.y, 0, Math.max(0, screenH - nh));
                         wm.updateViewLayout(panel, panelParams);
-                        manualSize = true;
                         return true;
                     case MotionEvent.ACTION_UP:
                         prefs.edit()
                                 .putInt("panel_w", panelParams.width)
-                                .putInt("panel_h", panelParams.height)
-                                .putBoolean("manual_size", true)
                                 .putInt("panel_x", panelParams.x)
                                 .putInt("panel_y", panelParams.y)
                                 .apply();
@@ -507,8 +496,8 @@ public class VarisOverlayService extends Service {
         @JavascriptInterface
         public void resize(final float heightDp) {
             handler.post(() -> {
-                if (panel == null || manualSize) return;
-                int want = clampInt(dp((int) Math.ceil(heightDp)) + dp(40), dp(260), maxPanelH);
+                if (panel == null) return;
+                int want = clampInt(dp((int) Math.ceil(heightDp)) + dp(40), dp(120), maxPanelH);
                 if (Math.abs(want - panelParams.height) > dp(2)) {
                     panelParams.height = want;
                     panelParams.y = clampInt(panelParams.y, 0, Math.max(0, screenH - want));

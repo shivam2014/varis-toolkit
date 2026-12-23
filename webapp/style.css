@@ -212,3 +212,20 @@ html.overlay button.primary.big { padding: 10px 14px; font-size: 15px; }
 html.overlay .progress { margin-top: 8px; }
 html.overlay .warn { padding: 8px; font-size: 11px; margin-top: 8px; }
 html.overlay #logWrap { margin-top: 8px; }
+
+/* Collapse the overlay to the header and values when the panel is made short. */
+html.overlay.compact .tabs,
+html.overlay.compact #appCard,
+html.overlay.compact #liveSub,
+html.overlay.compact #liveCanvas,
+html.overlay.compact .live-foot,
+html.overlay.compact #liveErr,
+html.overlay.compact #logWrap,
+html.overlay.compact .hint { display: none !important; }
+html.overlay.compact main { padding: 6px; }
+html.overlay.compact .card { padding: 8px; margin-bottom: 0; border-radius: 12px; }
+html.overlay.compact .live-head h2 { font-size: 15px; }
+html.overlay.compact .live-head .sub { font-size: 10px; margin-top: 0; }
+html.overlay.compact .live-vals { margin: 6px 0 0; font-size: 12.5px; gap: 7px; flex-wrap: wrap; }
+html.overlay.compact .live-vals .arb { margin-left: 0; }
+html.overlay.compact .seg button { padding: 4px 8px; }
