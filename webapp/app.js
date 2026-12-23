@@ -795,6 +795,7 @@ function initUi() {
     liveMinus: $('liveMinus'),
     livePlus: $('livePlus'),
     liveClock: $('liveClock'),
+    tzSelect: $('tzSelect'),
     liveErr: $('liveErr'),
   };
   if (!el.loginCard) return;
@@ -806,11 +807,45 @@ function initUi() {
     token: 'varis.web.token', email: 'varis.web.email',
     password: 'varis.web.password', cache: 'varis.web.cache',
     live: 'varis.web.live', tab: 'varis.web.tab',
+    tz: 'varis.web.tz',
   };
   const CACHE_VERSION = 1;
   const get = (k) => { try { return localStorage.getItem(k) || ''; } catch { return ''; } };
   const set = (k, v) => { try { localStorage.setItem(k, v); } catch { /* ignore */ } };
   const del = (k) => { try { localStorage.removeItem(k); } catch { /* ignore */ } };
+
+  let displayZone = 'auto';
+  function resolvedZone() {
+    if (displayZone && displayZone !== 'auto') return displayZone;
+    try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; } catch { return 'UTC'; }
+  }
+  function zoneLabel(ts = Date.now()) {
+    const z = resolvedZone();
+    if (z === 'America/New_York') return 'ET';
+    try {
+      const p = new Intl.DateTimeFormat('en-GB', { timeZone: z, timeZoneName: 'short' }).formatToParts(new Date(ts));
+      const v = p.find((x) => x.type === 'timeZoneName')?.value;
+      if (v) return v;
+    } catch { /* ignore */ }
+    return z;
+  }
+  function zonedTime(ts, opts) {
+    return new Intl.DateTimeFormat('en-US', {
+      timeZone: resolvedZone(), hourCycle: 'h23', ...opts,
+    }).format(ts instanceof Date ? ts : new Date(ts));
+  }
+  function rthOpenText() {
+    const et = etParts(new Date());
+    const open = liveEtStartMs(et.ymd, 9, 30);
+    return zonedTime(open, { hour: '2-digit', minute: '2-digit' }) + ' ' + zoneLabel(open);
+  }
+  function rthWindowText() {
+    const et = etParts(new Date());
+    const open = liveEtStartMs(et.ymd, 9, 30);
+    const close = liveEtStartMs(et.ymd, 16, 0);
+    return zonedTime(open, { hour: '2-digit', minute: '2-digit' }) + '–'
+      + zonedTime(close, { hour: '2-digit', minute: '2-digit' }) + ' ' + zoneLabel(open);
+  }
 
   let token = get(K.token);
   let busy = false;
@@ -930,9 +965,7 @@ function initUi() {
   function fmtLive(x) { return Number.isFinite(x) ? x.toFixed(2) : '—'; }
 
   function liveEtTime(t) {
-    return new Date(t).toLocaleTimeString('en-US', {
-      timeZone: 'America/New_York', hour: '2-digit', minute: '2-digit', hour12: false,
-    });
+    return zonedTime(t, { hour: '2-digit', minute: '2-digit' });
   }
 
   function liveEtOffsetMs(d) {
@@ -1047,7 +1080,7 @@ function initUi() {
         : !isWeekday(et.dow)
           ? 'market closed'
           : et.mins < HP_OPEN_MINS
-            ? 'premarket · RTH at 09:30 ET'
+            ? 'premarket · RTH at ' + rthOpenText()
             : 'after hours · RTH closed';
     }
     el.lvHG.textContent = 'Res ' + fmtLive(last.HG);
@@ -1091,7 +1124,7 @@ function initUi() {
       ctx.font = '11px -apple-system, Helvetica, Arial';
       ctx.textAlign = 'center';
       ctx.fillText(rth ? 'Waiting for the first RTH point' : 'RS Live records during RTH', W / 2, mid - 4);
-      ctx.fillText('09:30–16:00 ET', W / 2, mid + 12);
+      ctx.fillText(rthWindowText(), W / 2, mid + 12);
       liveDrawAxis(ctx, W, H, AX, null, null);
       return;
     }
@@ -1329,9 +1362,9 @@ function initUi() {
       if (!el.liveCard.classList.contains('hidden')) renderLive();
     });
     const tick = () => {
-      el.liveClock.textContent = new Intl.DateTimeFormat('en-US', {
-        timeZone: 'America/New_York', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
-      }).format(new Date()) + ' ET';
+      el.liveClock.textContent = zonedTime(new Date(), {
+        hour: '2-digit', minute: '2-digit', second: '2-digit',
+      }) + ' ' + zoneLabel();
     };
     tick();
     setInterval(tick, 1000);
@@ -1601,7 +1634,53 @@ function initUi() {
     showLogin('Logged out.');
   });
 
+  function initTimeZone() {
+    const sel = el.tzSelect;
+    if (!sel) return;
+    let zones = [];
+    try { zones = Intl.supportedValuesOf('timeZone'); } catch { /* fallback below */ }
+    if (!zones.length) {
+      zones = [
+        'Europe/Paris', 'Europe/London', 'America/New_York', 'America/Chicago',
+        'America/Los_Angeles', 'Asia/Kolkata', 'Asia/Singapore', 'Asia/Tokyo',
+        'Australia/Sydney', 'UTC',
+      ];
+    }
+    if (!zones.includes('UTC')) zones.push('UTC');
+    zones = [...new Set(zones)];
+    zones.sort((a, b) => (a === 'Europe/Paris' ? -1 : b === 'Europe/Paris' ? 1 : a.localeCompare(b)));
+    sel.innerHTML = '';
+    const auto = document.createElement('option');
+    auto.value = 'auto';
+    auto.textContent = 'Current time zone (device)';
+    sel.appendChild(auto);
+    const group = document.createElement('optgroup');
+    group.label = 'Custom time zone';
+    for (const z of zones) {
+      const o = document.createElement('option');
+      o.value = z;
+      o.textContent = z === 'Europe/Paris' ? 'EU CET (Europe/Paris)' : z.replace(/_/g, ' ');
+      group.appendChild(o);
+    }
+    sel.appendChild(group);
+    const saved = get(K.tz) || 'auto';
+    if (saved !== 'auto' && !zones.includes(saved)) {
+      const o = document.createElement('option');
+      o.value = saved;
+      o.textContent = saved;
+      group.appendChild(o);
+    }
+    sel.value = saved;
+    displayZone = saved;
+    sel.addEventListener('change', () => {
+      displayZone = sel.value || 'auto';
+      set(K.tz, displayZone);
+      renderLive();
+    });
+  }
+
   restoreLive();
+  initTimeZone();
   initLiveUi();
   if (overlayMode && window.VarisBridge && typeof window.VarisBridge.resize === 'function') {
     const sendOverlayHeight = () => {

@@ -186,6 +186,11 @@ textarea#block {
 .live-foot { display: flex; align-items: center; gap: 6px; margin-top: 10px; flex-wrap: wrap; }
 .live-foot button { padding: 8px 12px; }
 .live-foot .grow { margin-left: auto; color: var(--dim); font-size: 12px; font-variant-numeric: tabular-nums; }
+.tz-row { display: flex; align-items: center; gap: 8px; margin-top: 8px; color: var(--dim); font-size: 12px; }
+.tz-row select {
+  flex: 1; min-width: 0; background: var(--panel2); color: var(--text);
+  border: 1px solid var(--line); border-radius: 8px; padding: 7px 9px; font-size: 12px;
+}
 .err { color: #ef9a9a; font-size: 12px; margin-top: 8px; min-height: 0; }
 
 /* Compact mode for the Android overlay WebView. */
@@ -219,6 +224,7 @@ html.overlay.compact #appCard,
 html.overlay.compact #liveSub,
 html.overlay.compact #liveCanvas,
 html.overlay.compact .live-foot,
+html.overlay.compact .tz-row,
 html.overlay.compact #liveErr,
 html.overlay.compact #logWrap,
 html.overlay.compact .hint { display: none !important; }
