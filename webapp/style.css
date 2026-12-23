@@ -168,7 +168,7 @@ textarea#block {
 .live-vals .mhp { color: #f0a020; }
 .live-vals .hp { color: #b8c0cc; }
 .live-vals .dd { color: #9ccc65; }
-.live-vals .arb { color: #5eead4; margin-left: auto; }
+.live-vals .arb { color: #5eead4; }
 
 #liveCanvas {
   display: block;

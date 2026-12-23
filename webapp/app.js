@@ -1050,14 +1050,14 @@ function initUi() {
             ? 'premarket · RTH at 09:30 ET'
             : 'after hours · RTH closed';
     }
-    el.lvHG.textContent = 'HG ' + fmtLive(last.HG);
+    el.lvHG.textContent = 'Res ' + fmtLive(last.HG);
     el.lvMHP.textContent = 'MHP ' + fmtLive(last.MHP);
     el.lvHP.textContent = 'HP ' + fmtLive(last.HP);
     el.lvDD.textContent = 'DD ' + (Number.isFinite(lastDD.SP) ? lastDD.SP.toFixed(2) : '—');
     const mult = ARB_MULT[liveKeep];
     el.lvARB.textContent = mult && Number.isFinite(lastArb[liveKeep])
-      ? 'ARB ' + (lastArb[liveKeep] * mult).toFixed(2) + ' pts'
-      : 'ARB —';
+      ? 'Arb ' + (lastArb[liveKeep] * mult).toFixed(2) + ' pts'
+      : 'Arb —';
 
     if (el.liveCard.classList.contains('hidden')) return;
     const cv = el.liveCanvas;
