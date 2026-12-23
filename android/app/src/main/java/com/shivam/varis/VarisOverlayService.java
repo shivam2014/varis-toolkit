@@ -43,7 +43,7 @@ public class VarisOverlayService extends Service {
     private static final String CHANNEL_ID = "varis_overlay";
     private static final int NOTIF_ID = 41;
     private static final String ACTION_STOP = "com.shivam.varis.STOP";
-    private static final String URL = "https://shivam2014.github.io/varis-pull/?overlay=1&v=3";
+    private static final String URL = "https://shivam2014.github.io/varis-pull/?overlay=1&v=4";
 
     private static volatile boolean running = false;
 
@@ -264,6 +264,7 @@ public class VarisOverlayService extends Service {
         LinearLayout dragArea = new LinearLayout(this);
         dragArea.setOrientation(LinearLayout.HORIZONTAL);
         dragArea.setGravity(Gravity.CENTER_VERTICAL);
+        dragArea.setClickable(true);
         dragArea.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
 
         TextView title = new TextView(this);
@@ -271,14 +272,18 @@ public class VarisOverlayService extends Service {
         title.setTextColor(Color.parseColor("#e7eff9"));
         title.setTextSize(14);
         title.setTypeface(Typeface.DEFAULT_BOLD);
+        title.setClickable(true);
+        title.setPadding(0, dp(8), 0, dp(8));
         dragArea.addView(title);
 
         TextView dragHint = new TextView(this);
         dragHint.setText("  drag");
         dragHint.setTextColor(Color.parseColor("#5f738a"));
         dragHint.setTextSize(10);
+        dragHint.setClickable(true);
+        dragHint.setPadding(0, dp(8), 0, dp(8));
         dragArea.addView(dragHint);
-        dragArea.setOnTouchListener(new View.OnTouchListener() {
+        View.OnTouchListener dragListener = new View.OnTouchListener() {
             float startTouchX;
             float startTouchY;
             int startPanelX;
@@ -307,7 +312,10 @@ public class VarisOverlayService extends Service {
                         return false;
                 }
             }
-        });
+        };
+        dragArea.setOnTouchListener(dragListener);
+        title.setOnTouchListener(dragListener);
+        dragHint.setOnTouchListener(dragListener);
         bar.addView(dragArea);
 
         TextView hide = new TextView(this);

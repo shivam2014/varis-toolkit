@@ -900,15 +900,24 @@ function initUi() {
     liveSaveT = setTimeout(() => { liveSaveT = null; saveLive(); }, 10000);
   }
 
+  function normalizeLiveSeries(list) {
+    const by = new Map();
+    for (const p of Array.isArray(list) ? list : []) {
+      const raw = Number(p?.t);
+      if (!Number.isFinite(raw)) continue;
+      const t = Math.floor(raw / 60000) * 60000;
+      by.set(t, { t, HG: Number(p.HG), MHP: Number(p.MHP), HP: Number(p.HP) });
+    }
+    return [...by.values()].sort((a, b) => a.t - b.t).slice(-600);
+  }
+
   function restoreLive() {
     try {
       const r = JSON.parse(get(K.live) || 'null');
       if (!r || r.version !== LIVE_VERSION || !r.series) return;
       for (const k of ['NQ', 'SP', 'RU']) {
         if (Array.isArray(r.series[k])) {
-          liveSeries[k] = r.series[k]
-            .filter((p) => p && Number.isFinite(Number(p.t)))
-            .slice(-600);
+          liveSeries[k] = normalizeLiveSeries(r.series[k]);
         }
       }
       if (r.arb) lastArb = { ...lastArb, ...r.arb };
@@ -971,17 +980,26 @@ function initUi() {
   function ingestLive(p) {
     const raw = Number(p?.params?.time);
     if (!Number.isFinite(raw)) return;
-    const t = raw < 1e11 ? raw * 1000 : raw;
+    const t = Math.floor((raw < 1e11 ? raw * 1000 : raw) / 60000) * 60000;
     const v = p?.params?.value;
     if (!v) return;
     for (const k of ['NQ', 'SP', 'RU']) {
       const row = v[k];
       if (!row) continue;
       const s = liveSeries[k];
-      if (s.length && s[s.length - 1].t === t) {
-        s[s.length - 1] = { t, HG: Number(row.HG), MHP: Number(row.MHP), HP: Number(row.HP) };
+      const point = { t, HG: Number(row.HG), MHP: Number(row.MHP), HP: Number(row.HP) };
+      const idx = s.findIndex((x) => x.t === t);
+      if (idx >= 0) {
+        s[idx] = point;
       } else {
-        s.push({ t, HG: Number(row.HG), MHP: Number(row.MHP), HP: Number(row.HP) });
+        let lo = 0;
+        let hi = s.length;
+        while (lo < hi) {
+          const mid = (lo + hi) >> 1;
+          if (s[mid].t < t) lo = mid + 1;
+          else hi = mid;
+        }
+        s.splice(lo, 0, point);
         if (s.length > 600) s.shift();
       }
       const a = Number(row.ARB);
