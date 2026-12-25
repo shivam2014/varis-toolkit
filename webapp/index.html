@@ -10,7 +10,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <title>VARIS Pull</title>
   <link rel="manifest" href="./manifest.webmanifest">
-  <link rel="stylesheet" href="./style.css?v=8">
+  <link rel="stylesheet" href="./style.css?v=9">
 </head>
 <body>
   <header class="top">
@@ -92,6 +92,12 @@
         <span class="mhp" id="lvMHP">MHP —</span>
         <span class="hp" id="lvHP">HP —</span>
       </div>
+      <div class="vela-live" id="velaLive" data-state="disconnected" aria-live="polite">
+        <span class="vela-status" id="velaStatus">disconnected</span>
+        <span class="vela-quote" id="velaES">ES —</span>
+        <span class="vela-quote" id="velaNQ">NQ —</span>
+        <span class="vela-age" id="velaAge">set relay URL and key</span>
+      </div>
       <div class="sub" id="liveSub">Live during RTH. One point per minute. Drag to pan, wheel or buttons to zoom, Fit to reset. Records only while this page is open.</div>
       <canvas id="liveCanvas" height="264"></canvas>
       <div class="live-foot">
@@ -104,12 +110,19 @@
         <label for="tzSelect">Time zone</label>
         <select id="tzSelect" aria-label="Time zone"></select>
       </div>
+      <div class="vela-relay" id="velaRelayRow">
+        <label for="velaUrl">Vela relay</label>
+        <input id="velaUrl" type="url" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://relay.example">
+        <input id="velaKey" type="password" autocomplete="off" placeholder="Relay key" aria-label="Relay key">
+        <button id="velaSave" class="ghost" type="button">Save</button>
+        <button id="velaConnect" class="ghost" type="button">Connect</button>
+      </div>
       <div id="liveErr" class="err" role="alert"></div>
     </section>
 
     <p class="foot">Pulls live from Rocket Scooter. No server, no other device. HP/MHP and liquidity zones publish from 09:30 ET on weekdays. RS Live streams during RTH while this page is open.</p>
   </main>
 
-  <script type="module" src="./app.js?v=8"></script>
+  <script type="module" src="./app.js?v=9"></script>
 </body>
 </html>

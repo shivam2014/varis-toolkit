@@ -21,6 +21,10 @@ import {
   slotFor,
   slotLabel,
   needsRefresh,
+  relayBaseUrl,
+  relayAgeText,
+  relayQuoteText,
+  isRelayStale,
 } from '../app.js';
 
 test('expectedSessionDate follows the 17:35 ET cutoff and skips weekends', () => {
@@ -189,4 +193,26 @@ test('slotLabel names the phases', () => {
   assert.equal(slotLabel('globex'), 'pre-open 17:35 ET');
   assert.equal(slotLabel('open30'), '09:30 ET');
   assert.equal(slotLabel('open35'), '09:35 ET');
+});
+
+test('relay helpers normalize the URL, quote labels, ages and stale state', () => {
+  assert.equal(relayBaseUrl(' https://relay.example/// '), 'https://relay.example');
+  assert.equal(relayBaseUrl('http://localhost:8787/'), 'http://localhost:8787');
+  assert.equal(relayBaseUrl('ftp://relay.example'), '');
+  assert.equal(relayBaseUrl('not a url'), '');
+  assert.equal(relayBaseUrl(''), '');
+
+  assert.equal(relayQuoteText('NQ', { symbol: 'NQ1!', price: 28246.5 }), 'NQ 28246.50');
+  assert.equal(relayQuoteText('ES', { symbol: 'ES1!', error: 'Vela data API returned HTTP 500' }), 'ES err');
+  assert.equal(relayQuoteText('NQ', undefined), 'NQ —');
+
+  assert.equal(relayAgeText(0), 'now');
+  assert.equal(relayAgeText(2500), '3s ago');
+  assert.equal(relayAgeText(125000), '2m ago');
+  assert.equal(relayAgeText(7200000), '2h ago');
+
+  assert.equal(isRelayStale(30000), false);
+  assert.equal(isRelayStale(120000), false);
+  assert.equal(isRelayStale(120001), true);
+  assert.equal(isRelayStale(undefined), true);
 });

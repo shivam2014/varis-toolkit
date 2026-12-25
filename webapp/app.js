@@ -137,6 +137,41 @@ export function needsRefresh(cache, due) {
     || Number(cache.phaseRank) < Number(due.rank);
 }
 
+// ── Vela relay helpers (pure) ───────────────────────────────────────────────
+
+export function relayBaseUrl(raw) {
+  const text = String(raw ?? '').trim().replace(/\/+$/, '');
+  if (!text) return '';
+  try {
+    const u = new URL(text);
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return '';
+    return text;
+  } catch {
+    return '';
+  }
+}
+
+export function relayAgeText(ageMs) {
+  const n = Math.max(0, Number(ageMs) || 0);
+  if (n < 1000) return 'now';
+  if (n < 60000) return `${Math.round(n / 1000)}s ago`;
+  if (n < 3600000) return `${Math.floor(n / 60000)}m ago`;
+  if (n < 86400000) return `${Math.floor(n / 3600000)}h ago`;
+  return `${Math.floor(n / 86400000)}d ago`;
+}
+
+export function relayQuoteText(key, entry) {
+  if (!entry) return `${key} —`;
+  if (entry.error) return `${key} err`;
+  const price = Number(entry.price);
+  return `${key} ${Number.isFinite(price) ? price.toFixed(2) : '—'}`;
+}
+
+export function isRelayStale(ageMs, thresholdMs = 120000) {
+  const age = Number(ageMs);
+  return !Number.isFinite(age) || age > thresholdMs;
+}
+
 // ── tick arithmetic ──────────────────────────────────────────────────────────
 
 export function decimalsOf(value) {
@@ -797,6 +832,16 @@ function initUi() {
     liveClock: $('liveClock'),
     tzSelect: $('tzSelect'),
     liveErr: $('liveErr'),
+    velaLive: $('velaLive'),
+    velaStatus: $('velaStatus'),
+    velaES: $('velaES'),
+    velaNQ: $('velaNQ'),
+    velaAge: $('velaAge'),
+    velaRelayRow: $('velaRelayRow'),
+    velaUrl: $('velaUrl'),
+    velaKey: $('velaKey'),
+    velaSave: $('velaSave'),
+    velaConnect: $('velaConnect'),
   };
   if (!el.loginCard) return;
 
@@ -808,6 +853,7 @@ function initUi() {
     password: 'varis.web.password', cache: 'varis.web.cache',
     live: 'varis.web.live', tab: 'varis.web.tab',
     tz: 'varis.web.tz',
+    velaUrl: 'varis.web.velaUrl', velaKey: 'varis.web.velaKey',
   };
   const CACHE_VERSION = 1;
   const get = (k) => { try { return localStorage.getItem(k) || ''; } catch { return ''; } };
@@ -922,6 +968,17 @@ function initUi() {
   let activeTab = overlayMode
     ? (location.hash === '#pull' ? 'pull' : 'live')
     : (get(K.tab) === 'live' || location.hash === '#live') ? 'live' : 'pull';
+
+  // ── Vela live quote relay ─────────────────────────────────────────────────
+  let velaUrl = get(K.velaUrl);
+  let velaKey = get(K.velaKey);
+  let velaTimer = null;
+  let velaInFlight = false;
+  let velaSeq = 0;
+  let velaData = null;
+  let velaState = 'disconnected';
+  let velaErr = '';
+  let velaFormError = '';
 
   function saveLive() {
     if (liveSaveT) { clearTimeout(liveSaveT); liveSaveT = null; }
@@ -1313,6 +1370,267 @@ function initUi() {
     }
   }
 
+  // ── Vela live quote relay UI ─────────────────────────────────────────────
+  function velaLiveVisible() {
+    return !!(el.liveCard && !el.liveCard.classList.contains('hidden')
+      && el.tabs && !el.tabs.classList.contains('hidden')
+      && !document.hidden);
+  }
+
+  function velaConfig() {
+    return { url: relayBaseUrl(velaUrl), key: String(velaKey || '').trim() };
+  }
+
+  function renderVela() {
+    if (!el.velaLive) return;
+    if (velaFormError) {
+      el.velaLive.dataset.state = 'error';
+      el.velaStatus.textContent = 'error';
+      el.velaStatus.title = velaFormError;
+      el.velaES.textContent = 'ES —';
+      el.velaNQ.textContent = 'NQ —';
+      el.velaAge.textContent = velaFormError;
+      el.velaAge.title = velaFormError;
+      return;
+    }
+    const cfg = velaConfig();
+    if (!cfg.url || !cfg.key) {
+      el.velaLive.dataset.state = 'disconnected';
+      el.velaStatus.textContent = 'disconnected';
+      el.velaStatus.title = 'Set the Vela relay URL and key';
+      el.velaES.textContent = 'ES —';
+      el.velaNQ.textContent = 'NQ —';
+      el.velaAge.textContent = 'set relay URL and key';
+      el.velaAge.title = '';
+      return;
+    }
+    const data = velaData;
+    if (!data) {
+      const labels = {
+        connecting: 'connecting',
+        auth: 'key rejected',
+        offline: 'offline',
+        timeout: 'timeout',
+        error: 'error',
+      };
+      const label = labels[velaState] || 'waiting';
+      const notes = {
+        connecting: 'connecting…',
+        auth: 'relay key rejected',
+        offline: 'relay unreachable',
+        timeout: 'relay timed out',
+        error: velaErr || 'relay error',
+      };
+      const age = notes[velaState] || velaErr || 'waiting for relay';
+      el.velaLive.dataset.state = velaState === 'connecting' ? 'connecting'
+        : velaState === 'auth' ? 'auth'
+          : ['offline', 'timeout', 'error'].includes(velaState) ? 'error' : 'disconnected';
+      el.velaStatus.textContent = label;
+      el.velaStatus.title = velaErr || age;
+      el.velaES.textContent = 'ES —';
+      el.velaNQ.textContent = 'NQ —';
+      el.velaAge.textContent = age;
+      el.velaAge.title = velaErr || age;
+      return;
+    }
+    const sym = data.symbols || {};
+    const es = sym.ES;
+    const nq = sym.NQ;
+    el.velaES.textContent = relayQuoteText('ES', es);
+    el.velaNQ.textContent = relayQuoteText('NQ', nq);
+    const entries = [es, nq].filter(Boolean);
+    const okEntries = entries.filter((e) => !e.error && Number.isFinite(Number(e.price))
+      && e.lastBar && Number.isFinite(Number(e.lastBar.t)));
+    const errors = entries.filter((e) => e && e.error);
+    const asOfMs = Date.parse(data.asOf);
+    const elapsed = Number.isFinite(asOfMs) ? Math.max(0, Date.now() - asOfMs) : 0;
+    let newestT = 0;
+    let newestAge = Infinity;
+    for (const e of okEntries) {
+      const t = Number(e.lastBar.t);
+      if (t > newestT) newestT = t;
+    }
+    for (const e of okEntries) {
+      if (Number(e.lastBar.t) !== newestT) continue;
+      const ownAge = Number(e.ageMs);
+      const age = (Number.isFinite(ownAge) ? Math.max(0, ownAge) : Math.max(0, Date.now() - newestT)) + elapsed;
+      if (age < newestAge) newestAge = age;
+    }
+    let state = 'live';
+    let label = 'live';
+    let detail = '';
+    let ageText = '—';
+    if (!okEntries.length) {
+      state = 'error';
+      label = 'error';
+      detail = velaErr || errors.map((e) => e.error).filter(Boolean).join('; ') || 'no quotes';
+      ageText = detail;
+    } else {
+      if (newestT) {
+        const clock = zonedTime(newestT, { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+        ageText = `bar ${clock} · ${relayAgeText(newestAge)}`;
+      }
+      if (velaState === 'auth') {
+        state = 'auth'; label = 'key rejected'; detail = velaErr || 'relay key rejected';
+      } else if (velaState === 'offline' || velaState === 'timeout') {
+        state = 'stale'; label = velaState; detail = velaErr || 'relay unreachable';
+        ageText += ` · ${velaState}`;
+      } else if (velaState === 'error') {
+        state = 'error'; label = 'error'; detail = velaErr || 'relay error';
+      } else if (errors.length) {
+        state = 'error';
+        label = errors.length === entries.length ? 'error' : 'partial';
+        detail = velaErr || errors.map((e) => e.error).filter(Boolean).join('; ');
+      } else if (isRelayStale(newestAge)) {
+        state = 'stale'; label = 'stale';
+      }
+    }
+    el.velaLive.dataset.state = state;
+    el.velaStatus.textContent = label;
+    el.velaStatus.title = detail;
+    el.velaAge.textContent = ageText;
+    el.velaAge.title = detail;
+  }
+
+  function saveVelaSettings() {
+    const rawUrl = String(el.velaUrl ? el.velaUrl.value : velaUrl).trim();
+    const rawKey = String(el.velaKey ? el.velaKey.value : velaKey).trim();
+    if (!rawUrl && !rawKey) {
+      velaUrl = '';
+      velaKey = '';
+      velaFormError = '';
+      del(K.velaUrl);
+      del(K.velaKey);
+      velaData = null;
+      velaErr = '';
+      velaState = 'disconnected';
+      if (el.velaUrl) el.velaUrl.value = '';
+      if (el.velaKey) el.velaKey.value = '';
+      renderVela();
+      return false;
+    }
+    const url = relayBaseUrl(rawUrl);
+    if (!url) {
+      velaFormError = 'enter a valid http(s) relay URL';
+      renderVela();
+      return false;
+    }
+    velaFormError = '';
+    velaUrl = url;
+    velaKey = rawKey;
+    if (url) set(K.velaUrl, url);
+    else del(K.velaUrl);
+    if (rawKey) set(K.velaKey, rawKey);
+    else del(K.velaKey);
+    if (el.velaUrl) el.velaUrl.value = url;
+    velaData = null;
+    velaErr = '';
+    velaState = rawKey ? 'connecting' : 'disconnected';
+    renderVela();
+    return !!(url && rawKey);
+  }
+
+  async function pollVela() {
+    if (velaInFlight) return;
+    if (!velaLiveVisible()) return;
+    const cfg = velaConfig();
+    if (!cfg.url || !cfg.key) {
+      velaData = null;
+      velaErr = '';
+      velaState = 'disconnected';
+      renderVela();
+      return;
+    }
+    velaInFlight = true;
+    const seq = ++velaSeq;
+    if (!velaData) {
+      velaState = 'connecting';
+      renderVela();
+    }
+    const ctl = new AbortController();
+    const timer = setTimeout(() => { try { ctl.abort(); } catch { /* ignore */ } }, 6000);
+    try {
+      const res = await fetch(`${cfg.url}/state?symbols=ES,NQ`, {
+        method: 'GET',
+        headers: { Authorization: 'Bearer ' + cfg.key },
+        signal: ctl.signal,
+        cache: 'no-store',
+      });
+      let body = null;
+      try { body = await res.json(); } catch { body = null; }
+      if (seq !== velaSeq) return;
+      if (res.status === 401 || res.status === 403) {
+        velaState = 'auth';
+        velaErr = 'relay key rejected';
+        renderVela();
+        return;
+      }
+      if (!res.ok || !body || !body.ok) {
+        if (body && body.symbols) {
+          velaData = body;
+          velaState = 'error';
+          velaErr = String(body.error || `relay HTTP ${res.status}`);
+        } else if (body && body.error) {
+          velaState = 'error';
+          velaErr = String(body.error);
+        } else {
+          velaState = 'error';
+          velaErr = `relay HTTP ${res.status}`;
+        }
+        renderVela();
+        return;
+      }
+      velaData = body;
+      velaState = 'live';
+      velaErr = '';
+      velaFormError = '';
+      renderVela();
+    } catch (e) {
+      if (seq !== velaSeq) return;
+      const aborted = e && (e.name === 'AbortError' || /abort/i.test(String(e.message || '')));
+      velaState = aborted ? 'timeout' : 'offline';
+      velaErr = aborted ? 'relay timed out' : 'relay unreachable';
+      renderVela();
+    } finally {
+      clearTimeout(timer);
+      if (seq === velaSeq) velaInFlight = false;
+    }
+  }
+
+  function stopVelaPolling() {
+    if (velaTimer) { clearInterval(velaTimer); velaTimer = null; }
+    velaInFlight = false;
+    velaSeq += 1;
+  }
+
+  function startVelaPolling() {
+    stopVelaPolling();
+    velaTimer = setInterval(() => {
+      if (velaLiveVisible()) pollVela();
+    }, 2000);
+    if (velaLiveVisible()) pollVela();
+  }
+
+  function initVelaUi() {
+    if (el.velaUrl) el.velaUrl.value = velaUrl;
+    if (el.velaKey) el.velaKey.value = velaKey;
+    if (el.velaSave) {
+      el.velaSave.addEventListener('click', () => {
+        if (saveVelaSettings()) pollVela();
+      });
+    }
+    if (el.velaConnect) {
+      el.velaConnect.addEventListener('click', () => {
+        if (saveVelaSettings()) pollVela();
+      });
+    }
+    [el.velaUrl, el.velaKey].forEach((input) => {
+      if (!input) return;
+      input.addEventListener('input', () => { if (velaFormError) { velaFormError = ''; renderVela(); } });
+    });
+    renderVela();
+  }
+
   function initLiveUi() {
     if (!el.liveCard) return;
     el.liveSeg.querySelectorAll('button').forEach((b) => {
@@ -1365,6 +1683,7 @@ function initUi() {
       el.liveClock.textContent = zonedTime(new Date(), {
         hour: '2-digit', minute: '2-digit', second: '2-digit',
       }) + ' ' + zoneLabel();
+      if (velaLiveVisible()) renderVela();
     };
     tick();
     setInterval(tick, 1000);
@@ -1378,12 +1697,17 @@ function initUi() {
     document.querySelectorAll('#tabs .tab').forEach((b) => b.classList.toggle('on', b.dataset.tab === activeTab));
     el.appCard.classList.toggle('hidden', activeTab !== 'pull');
     el.liveCard.classList.toggle('hidden', activeTab !== 'live');
-    if (activeTab === 'live') renderLive();
-    else setPullLabel();
+    if (activeTab === 'live') {
+      renderLive();
+      if (velaLiveVisible()) pollVela();
+    } else {
+      setPullLabel();
+    }
   }
 
   const showLogin = (msg = '') => {
     stopLive();
+    stopVelaPolling();
     el.tabs?.classList.add('hidden');
     el.liveCard?.classList.add('hidden');
     el.appCard.classList.add('hidden');
@@ -1404,6 +1728,7 @@ function initUi() {
     setStatus('Ready', 'ready');
     liveAuthFailed = false;
     liveRetry = 0;
+    startVelaPolling();
     renderTab();
     connectLive();
     syncFromCache();
@@ -1612,6 +1937,7 @@ function initUi() {
     token = '';
     autoAttempted = '';
     stopLive();
+    stopVelaPolling();
     liveAuthFailed = false;
     liveSeries = { NQ: [], SP: [], RU: [] };
     lastArb = { NQ: null, SP: null, RU: null };
@@ -1621,6 +1947,13 @@ function initUi() {
     del(K.password);
     del(K.cache);
     del(K.live);
+    del(K.velaKey);
+    velaKey = '';
+    velaFormError = '';
+    velaData = null;
+    velaErr = '';
+    velaState = 'disconnected';
+    if (el.velaKey) el.velaKey.value = '';
     if (liveSaveT) clearTimeout(liveSaveT);
     liveSaveT = null;
     el.password.value = '';
@@ -1631,6 +1964,7 @@ function initUi() {
     el.log.textContent = '';
     el.liveErr.textContent = '';
     renderLive();
+    renderVela();
     showLogin('Logged out.');
   });
 
@@ -1679,6 +2013,7 @@ function initUi() {
     });
   }
 
+  initVelaUi();
   restoreLive();
   initTimeZone();
   initLiveUi();
@@ -1720,7 +2055,10 @@ function initUi() {
     } else {
       autoPullIfDue();
       if (liveWanted && !liveWs) connectLive();
-      if (activeTab === 'live' && !el.liveCard.classList.contains('hidden')) renderLive();
+      if (activeTab === 'live' && !el.liveCard.classList.contains('hidden')) {
+        renderLive();
+        pollVela();
+      }
     }
   });
   window.addEventListener('pagehide', saveLive);

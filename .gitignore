@@ -13,3 +13,14 @@ ri-data.txt
 ri-history/
 auto-probe.mjs
 *.local
+
+# private Vela relay secrets and browser profiles
+relay/.vela-session.json
+relay/.vela-session.json.tmp-*
+relay/.dev.vars
+relay/.env
+relay/.env.*
+relay/profile/
+relay/.wrangler/
+.dev.vars
+.vela-session.json
