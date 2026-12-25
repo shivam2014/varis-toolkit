@@ -1619,6 +1619,7 @@ function initUi() {
     setupNote: $('setupNote'),
     eventsToggle: $('eventsToggle'),
     detailsToggle: $('detailsToggle'),
+    overlayToggle: $('overlayToggle'),
     setupDD: $('setupDD'),
     mSPres: $('mSPres'),
     mSPmres: $('mSPmres'),
@@ -1759,6 +1760,7 @@ function initUi() {
   let activeTab = overlayMode
     ? (location.hash === '#pull' ? 'pull' : 'live')
     : (get(K.tab) === 'live' || location.hash === '#live') ? 'live' : 'pull';
+  let overlayMini = overlayMode;
 
   // ── Vela live quote relay ─────────────────────────────────────────────────
   let velaUrl = relayBaseUrl(get(K.velaUrl)) || DEFAULT_RELAY_URL;
@@ -2768,6 +2770,13 @@ function initUi() {
 
   function renderTab() {
     if (!el.tabs) return;
+    if (overlayMode && overlayMini) {
+      el.appCard?.classList.add('hidden');
+      el.liveCard?.classList.remove('hidden');
+      renderLive();
+      renderSetupHud();
+      return;
+    }
     document.querySelectorAll('#tabs .tab').forEach((b) => b.classList.toggle('on', b.dataset.tab === activeTab));
     el.appCard.classList.toggle('hidden', activeTab !== 'pull');
     el.liveCard.classList.toggle('hidden', activeTab !== 'live');
@@ -3111,9 +3120,9 @@ function initUi() {
       try { window.VarisBridge.resize(Math.ceil(m.getBoundingClientRect().height)); } catch { /* ignore */ }
     };
     const updateOverlayCompact = () => {
-      const compact = window.innerHeight < 340;
-      const wasCompact = document.documentElement.classList.contains('compact');
+      const compact = !!overlayMini;
       document.documentElement.classList.toggle('compact', compact);
+      if (el.overlayToggle) el.overlayToggle.textContent = compact ? 'Expand' : 'Mini';
       if (compact) {
         // The Pull card and tab strip are hidden in compact mode. Never leave the
         // panel blank while Pull is the active tab: show the live strip instead.
@@ -3121,16 +3130,23 @@ function initUi() {
         el.liveCard?.classList.remove('hidden');
         renderLive();
         renderSetupHud();
-      } else if (wasCompact) {
+      } else {
         renderTab();
       }
       sendOverlayHeight();
     };
+    if (el.overlayToggle) {
+      el.overlayToggle.addEventListener('click', () => {
+        overlayMini = !overlayMini;
+        updateOverlayCompact();
+      });
+    }
     if (typeof ResizeObserver !== 'undefined') {
       const m = document.querySelector('main');
       if (m) new ResizeObserver(sendOverlayHeight).observe(m);
     }
     window.addEventListener('resize', updateOverlayCompact);
+    if (overlayMini) document.documentElement.classList.add('compact');
     setTimeout(updateOverlayCompact, 120);
     setTimeout(updateOverlayCompact, 800);
   }
