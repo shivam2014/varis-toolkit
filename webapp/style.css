@@ -251,6 +251,7 @@ textarea#block {
 }
 .setup-banner[data-tone="long"] .setup-size { color: #8fd18f; border-color: #2c5135; }
 .setup-banner[data-tone="short"] .setup-size { color: #ef9a9a; border-color: #5a2c28; }
+.setup-toggle { display: none; padding: 5px 8px; font-size: 11px; border-radius: 8px; }
 .setup-events { padding: 5px 8px; font-size: 11px; border-radius: 8px; }
 .setup-events.on { background: #3a2f16; border-color: #5a4724; color: #f0c974; }
 .setup-banner-note { flex: 1 1 100%; font-size: 11px; color: var(--dim); min-height: 0; }
@@ -309,6 +310,9 @@ html.overlay .live-vals { font-size: 13px; gap: 8px; margin: 8px 0 2px; }
 html.overlay .vela-live { font-size: 11px; gap: 6px; margin: 6px 0 0; }
 html.overlay .vela-relay input { padding: 6px 8px; font-size: 11px; }
 html.overlay .vela-relay button { padding: 6px 8px; font-size: 11px; }
+html.overlay .setup-toggle { display: inline-flex; align-items: center; }
+html.overlay:not(.details-open) #setupDetails,
+html.overlay:not(.details-open) #overlayPrefs { display: none !important; }
 html.overlay .setup-banner { padding: 7px 8px; margin-top: 6px; }
 html.overlay .setup-verdict { font-size: 12px; flex-basis: 160px; }
 html.overlay .setup-matrix { font-size: 11px; }
@@ -330,6 +334,8 @@ html.overlay #logWrap { margin-top: 8px; }
 /* Collapse the overlay to the header and values when the panel is made short. */
 html.overlay.compact .tabs,
 html.overlay.compact #appCard,
+html.overlay.compact .setup-details,
+html.overlay.compact .overlay-prefs,
 html.overlay.compact #liveSub,
 html.overlay.compact #liveCanvas,
 html.overlay.compact .live-foot,

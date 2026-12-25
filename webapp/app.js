@@ -1618,6 +1618,7 @@ function initUi() {
     setupSize: $('setupSize'),
     setupNote: $('setupNote'),
     eventsToggle: $('eventsToggle'),
+    detailsToggle: $('detailsToggle'),
     setupDD: $('setupDD'),
     mSPres: $('mSPres'),
     mSPmres: $('mSPmres'),
@@ -2678,6 +2679,22 @@ function initUi() {
   }
 
   function initSetupUi() {
+    let detailsOpen = !overlayMode;
+    const setDetailsOpen = (open) => {
+      document.documentElement.classList.toggle('details-open', open);
+      if (el.detailsToggle) {
+        el.detailsToggle.textContent = open ? 'Less' : 'More';
+        el.detailsToggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+      }
+    };
+    setDetailsOpen(detailsOpen);
+    if (el.detailsToggle) {
+      el.detailsToggle.addEventListener('click', () => {
+        detailsOpen = !detailsOpen;
+        setDetailsOpen(detailsOpen);
+        renderSetupHud();
+      });
+    }
     if (el.eventsToggle) {
       el.eventsToggle.addEventListener('click', () => {
         eventsDay = !eventsDay;

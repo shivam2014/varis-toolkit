@@ -10,7 +10,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <title>VARIS Pull</title>
   <link rel="manifest" href="./manifest.webmanifest">
-  <link rel="stylesheet" href="./style.css?v=11">
+  <link rel="stylesheet" href="./style.css?v=12">
 </head>
 <body>
   <header class="top">
@@ -103,10 +103,12 @@
         <div class="setup-verdict" id="setupVerdict">No data / pull levels needed</div>
         <div class="setup-banner-meta">
           <span class="setup-size" id="setupSize">Sit out</span>
+          <button id="detailsToggle" class="ghost setup-toggle" type="button" aria-expanded="true">Less</button>
           <button id="eventsToggle" class="ghost setup-events" type="button" aria-pressed="false">Events 50/50</button>
         </div>
         <div class="setup-banner-note" id="setupNote"></div>
       </div>
+      <div class="setup-details" id="setupDetails">
       <div class="setup-matrix-wrap" id="setupMatrixWrap">
         <div class="setup-matrix-head">
           <span>Confluence</span>
@@ -163,6 +165,7 @@
           <div class="setup-note" data-f="note"></div>
         </div>
       </div>
+      </div>
       <div class="sub" id="liveSub">Live during RTH. One point per minute. Drag to pan, wheel or buttons to zoom, Fit to reset. Records only while this page is open.</div>
       <canvas id="liveCanvas" height="264"></canvas>
       <div class="live-foot">
@@ -171,6 +174,7 @@
         <button id="livePlus" class="ghost" type="button" aria-label="Zoom in">+</button>
         <span class="grow" id="liveClock"></span>
       </div>
+      <div class="overlay-prefs" id="overlayPrefs">
       <div class="tz-row">
         <label for="tzSelect">Time zone</label>
         <select id="tzSelect" aria-label="Time zone"></select>
@@ -182,12 +186,13 @@
         <button id="velaSave" class="ghost" type="button">Save</button>
         <button id="velaConnect" class="ghost" type="button">Connect</button>
       </div>
+      </div>
       <div id="liveErr" class="err" role="alert"></div>
     </section>
 
     <p class="foot">Pulls live from Rocket Scooter. No server, no other device. HP/MHP and liquidity zones publish from 09:30 ET on weekdays. RS Live streams during RTH while this page is open.</p>
   </main>
 
-  <script type="module" src="./app.js?v=11"></script>
+  <script type="module" src="./app.js?v=12"></script>
 </body>
 </html>
