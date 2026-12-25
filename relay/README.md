@@ -166,8 +166,8 @@ It never logs request headers, cookies, tokens, or keys.
 the shared `relay/core.mjs` (no Node imports). `relay/wrangler.toml` is committed
 with the non-secret Worker configuration:
 
-- Worker name: `varis-vela-relay`
-- Deployed URL: `https://varis-vela-relay.bankpipe.workers.dev`
+- Worker name: `vr`
+- Deployed URL: `https://vr.bankpipe.workers.dev`
 - `RELAY_ALLOW_ORIGIN = "https://shivam2014.github.io"`
 - `VELA_SYMBOLS = "ES,NQ,MES,MNQ"`
 - `VELA_DATA_BASE = "https://eu-west-3.01.data.prod.api.luxalgo.com"`
