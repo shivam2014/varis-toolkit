@@ -163,32 +163,46 @@ It never logs request headers, cookies, tokens, or keys.
 ## Cloudflare Worker deploy
 
 `relay/worker.mjs` exports the Worker `{ fetch(request, env) }` handler and uses
-the shared `relay/core.mjs` (no Node imports). Add a `wrangler.toml` next to the
-Worker, for example:
+the shared `relay/core.mjs` (no Node imports). `relay/wrangler.toml` is committed
+with the non-secret Worker configuration:
 
-```toml
-name = "varis-vela-relay"
-main = "worker.mjs"
-compatibility_date = "2026-01-01"
-
-[vars]
-RELAY_ALLOW_ORIGIN = "https://your-webapp.example"
-VELA_DATA_BASE = "https://eu-west-3.01.data.prod.api.luxalgo.com"
-VELA_SYMBOLS = "ES,NQ,MES,MNQ"
-```
+- Worker name: `varis-vela-relay`
+- Deployed URL: `https://varis-vela-relay.bankpipe.workers.dev`
+- `RELAY_ALLOW_ORIGIN = "https://shivam2014.github.io"`
+- `VELA_SYMBOLS = "ES,NQ,MES,MNQ"`
+- `VELA_DATA_BASE = "https://eu-west-3.01.data.prod.api.luxalgo.com"`
 
 Deploy from the `relay/` directory and set secrets with Wrangler:
 
 ```sh
+cd relay
 npx wrangler deploy
 npx wrangler secret put RELAY_KEY
 npx wrangler secret put VELA_SESSION_COOKIE
 ```
 
+The phase 1 deployment currently has `RELAY_KEY` and a temporary
+`VELA_DATA_TOKEN` secret for live verification (the dev token expires quickly and
+is not stored in the repository). Once the login seed is ready, overwrite the
+fallback with the durable session cookie and remove the temporary token:
+
+```sh
+npx wrangler secret put VELA_SESSION_COOKIE
+npx wrangler secret delete VELA_DATA_TOKEN
+```
+
+`VELA_DATA_TOKEN_EXPIRES` is optional and is only needed when testing a dev token
+with an explicit expiry; it is not set in the committed `wrangler.toml`. The
+relay key is stored privately outside the repository; put it in the webapp's
+Vela relay settings, not in git.
+
 Set `RELAY_ALLOW_ORIGIN` to the exact hosted webapp origin in production so other
 pages cannot call your relay with the key, and use HTTPS. Do not put secrets in
 `[vars]` or in the repository. The Worker keeps the short-lived Vela data token
 in memory per isolate and refreshes it from `VELA_SESSION_COOKIE` automatically.
+Verified live on 2026-12-25: `/health` returned `{"ok":true,"version":1}`,
+unauthenticated `/state` returned 401, and authenticated `/state?symbols=ES,NQ`
+returned HTTP 200 with ES 7490.25 and NQ 28246.5 (holiday-closed last bar).
 
 ## Webapp integration
 

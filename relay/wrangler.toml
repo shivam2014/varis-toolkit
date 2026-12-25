@@ -1,0 +1,9 @@
+name = "varis-vela-relay"
+main = "worker.mjs"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+[vars]
+RELAY_ALLOW_ORIGIN = "https://shivam2014.github.io"
+VELA_SYMBOLS = "ES,NQ,MES,MNQ"
+VELA_DATA_BASE = "https://eu-west-3.01.data.prod.api.luxalgo.com"

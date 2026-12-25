@@ -22,5 +22,6 @@ relay/.env
 relay/.env.*
 relay/profile/
 relay/.wrangler/
+.wrangler/
 .dev.vars
 .vela-session.json
