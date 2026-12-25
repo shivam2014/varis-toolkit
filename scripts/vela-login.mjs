@@ -67,21 +67,42 @@ function parseArgs(argv) {
   return opts;
 }
 
-function cookiesToHeader(cookies, nowMs = Date.now()) {
+function cookieHostRank(rawDomain) {
+  const raw = String(rawDomain || '').trim().toLowerCase();
+  const leadingDot = raw.startsWith('.');
+  const domain = raw.replace(/^\.+/, '');
+  if (!(domain === 'luxalgo.com' || domain.endsWith('.luxalgo.com'))) return null;
+  const exactVela = domain === 'vela.luxalgo.com';
+  const rank = domain.split('.').length + (exactVela ? 10 : 0) + (exactVela && !leadingDot ? 1 : 0);
+  return { domain, rank };
+}
+
+export function cookiesToHeader(cookies, nowMs = Date.now(), tokenPath = TOKEN_PATH) {
   const parts = [];
   for (const c of Array.isArray(cookies) ? cookies : []) {
     if (!c || !c.name) continue;
-    const domain = String(c.domain || '').toLowerCase();
-    if (!(domain === 'vela.luxalgo.com' || domain.endsWith('.vela.luxalgo.com'))) continue;
-    if (typeof c.expires === 'number' && c.expires > 0 && c.expires * 1000 <= nowMs) continue;
-    const cookiePath = String(c.path || '/');
-    const pathMatches = TOKEN_PATH === cookiePath
-      || TOKEN_PATH.startsWith(cookiePath.endsWith('/') ? cookiePath : `${cookiePath}/`);
+    const host = cookieHostRank(c.domain);
+    if (!host) continue;
+    const expires = Number(c.expires);
+    if (Number.isFinite(expires) && expires > 0 && expires * 1000 <= nowMs) continue;
+    let cookiePath = String(c.path || '/');
+    if (!cookiePath.startsWith('/')) cookiePath = `/${cookiePath}`;
+    const pathMatches = tokenPath === cookiePath
+      || tokenPath.startsWith(cookiePath.endsWith('/') ? cookiePath : `${cookiePath}/`);
     if (!pathMatches) continue;
-    parts.push({ path: cookiePath, name: c.name, value: c.value });
+    parts.push({ path: cookiePath, name: c.name, value: c.value, hostRank: host.rank, domain: host.domain });
   }
-  parts.sort((a, b) => b.path.length - a.path.length);
-  return parts.map((c) => `${c.name}=${c.value}`).join('; ');
+  parts.sort((a, b) => b.path.length - a.path.length
+    || b.hostRank - a.hostRank
+    || b.domain.length - a.domain.length);
+  const seen = new Set();
+  const out = [];
+  for (const c of parts) {
+    if (seen.has(c.name)) continue;
+    seen.add(c.name);
+    out.push(`${c.name}=${c.value}`);
+  }
+  return out.join('; ');
 }
 
 async function fetchWithCookie(url, cookie, timeoutMs = 8000) {
@@ -235,7 +256,10 @@ async function main() {
   }
 }
 
-main().catch(() => {
-  console.error('vela-login: unexpected failure; no cookie was printed.');
-  process.exitCode = 1;
-});
+const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isMain) {
+  main().catch(() => {
+    console.error('vela-login: unexpected failure; no cookie was printed.');
+    process.exitCode = 1;
+  });
+}
