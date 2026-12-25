@@ -3094,7 +3094,19 @@ function initUi() {
       try { window.VarisBridge.resize(Math.ceil(m.getBoundingClientRect().height)); } catch { /* ignore */ }
     };
     const updateOverlayCompact = () => {
-      document.documentElement.classList.toggle('compact', window.innerHeight < 340);
+      const compact = window.innerHeight < 340;
+      const wasCompact = document.documentElement.classList.contains('compact');
+      document.documentElement.classList.toggle('compact', compact);
+      if (compact) {
+        // The Pull card and tab strip are hidden in compact mode. Never leave the
+        // panel blank while Pull is the active tab: show the live strip instead.
+        el.appCard?.classList.add('hidden');
+        el.liveCard?.classList.remove('hidden');
+        renderLive();
+        renderSetupHud();
+      } else if (wasCompact) {
+        renderTab();
+      }
       sendOverlayHeight();
     };
     if (typeof ResizeObserver !== 'undefined') {
