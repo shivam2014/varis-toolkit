@@ -57,18 +57,49 @@ fails, the response is `ok: false` with HTTP 502 (or 503 when credentials are
 unavailable, 400 when no valid symbols were requested). Error messages never contain
 the relay key, session cookie, data token, or upstream response bodies.
 
+### `POST /pair`
+
+Owner-gated automatic relay setup for the webapp. No bearer key is required;
+the caller proves ownership with their own Rocket Scooter login token.
+
+```json
+{ "token": "<Rocket charting JWT>" }
+```
+
+`rocketToken` is accepted as an alias for `token`. The relay decodes the JWT
+payload, requires `email` to match `OWNER_EMAIL` (comma-separated list, case
+insensitive), requires a future `exp`, and verifies the token against Rocket
+with `GET <ROCKET_API_BASE>/ddbands/<today ET yyyy-mm-dd>?tickerList=NQ` and
+`Authorization: Bearer <token>`. HTTP 200 validates even when the date returns
+an empty array.
+
+Success:
+
+```json
+{ "ok": true, "relayKey": "<RELAY_KEY>", "owner": "owner@example.com" }
+```
+
+Errors: `401` when the login is not the owner, expired, malformed, missing, or
+Rocket rejects the token; `502` when Rocket is unreachable or returns a non-200
+status other than 401/403; `503` when `RELAY_KEY` or `OWNER_EMAIL` is not
+configured; `400` for invalid JSON. Error text never includes the Rocket token
+or email, and the relay never logs either. The relay key is returned only in a
+successful response to the owner's own browser.
+
 ### `OPTIONS *`
 
 Returns HTTP 204 with CORS headers:
 `Access-Control-Allow-Origin` from `RELAY_ALLOW_ORIGIN` (default `*`),
 `Access-Control-Allow-Headers: authorization, content-type`,
-`Access-Control-Allow-Methods: GET, OPTIONS`.
+`Access-Control-Allow-Methods: GET, POST, OPTIONS`.
 
 ## Configuration
 
 | Env | Required | Purpose |
 |---|---|---|
-| `RELAY_KEY` | yes | Bearer key for `/state`. Send `Authorization: Bearer <RELAY_KEY>`. |
+| `RELAY_KEY` | yes | Bearer key for `/state` and the key returned by owner-gated `/pair`. Send `Authorization: Bearer <RELAY_KEY>`. |
+| `OWNER_EMAIL` | for `/pair` | Comma-separated Rocket account emails allowed to pair. Case-insensitive. |
+| `ROCKET_API_BASE` | no | Rocket platform API base used to verify the login. Default `https://api.rocketscooter.com/platform/api/v1`. |
 | `VELA_SESSION_COOKIE` | preferred | Full `Cookie` header for `vela.luxalgo.com` from the one-time login seed. The relay exchanges it at `https://vela.luxalgo.com/api/account/token` for short-lived data tokens, with `Origin`/`Referer`/`User-Agent`, and caches the token until 60 seconds before `expiresAt`. A 401/403 from the data API forces one token refresh and one retry. |
 | `VELA_DATA_TOKEN` | dev fallback | Static data token for local development when no session cookie is configured. |
 | `VELA_DATA_TOKEN_EXPIRES` | no | Optional ISO date or epoch (seconds or ms) for the dev token. Expired tokens are rejected with a friendly error. |
@@ -171,6 +202,7 @@ with the non-secret Worker configuration:
 - `RELAY_ALLOW_ORIGIN = "https://shivam2014.github.io"`
 - `VELA_SYMBOLS = "ES,NQ,MES,MNQ"`
 - `VELA_DATA_BASE = "https://eu-west-3.01.data.prod.api.luxalgo.com"`
+- `OWNER_EMAIL = "shivam94@outlook.com"`
 
 Deploy from the `relay/` directory and set secrets with Wrangler:
 
@@ -181,39 +213,38 @@ npx wrangler secret put RELAY_KEY
 npx wrangler secret put VELA_SESSION_COOKIE
 ```
 
-The phase 1 deployment currently has `RELAY_KEY` and a temporary
-`VELA_DATA_TOKEN` secret for live verification (the dev token expires quickly and
-is not stored in the repository). Once the login seed is ready, overwrite the
-fallback with the durable session cookie and remove the temporary token:
-
-```sh
-npx wrangler secret put VELA_SESSION_COOKIE
-npx wrangler secret delete VELA_DATA_TOKEN
-```
-
-`VELA_DATA_TOKEN_EXPIRES` is optional and is only needed when testing a dev token
-with an explicit expiry; it is not set in the committed `wrangler.toml`. The
-relay key is stored privately outside the repository; put it in the webapp's
-Vela relay settings, not in git.
+The deployed Worker has `RELAY_KEY` and `VELA_SESSION_COOKIE` as Cloudflare
+secrets. `VELA_DATA_TOKEN` remains an optional development-only fallback; if a
+temporary token was set during verification, remove it with
+`npx wrangler secret delete VELA_DATA_TOKEN` once the session cookie is in use.
+`VELA_DATA_TOKEN_EXPIRES` is optional and is not set in the committed
+`wrangler.toml`. The relay key is stored privately outside the repository; the
+webapp obtains it automatically through owner-gated `/pair` instead of asking
+the user to paste it.
 
 Set `RELAY_ALLOW_ORIGIN` to the exact hosted webapp origin in production so other
 pages cannot call your relay with the key, and use HTTPS. Do not put secrets in
 `[vars]` or in the repository. The Worker keeps the short-lived Vela data token
 in memory per isolate and refreshes it from `VELA_SESSION_COOKIE` automatically.
-Verified live on 2026-12-25: `/health` returned `{"ok":true,"version":1}`,
+Pairing is gated to `OWNER_EMAIL` and verified against Rocket Scooter. Verified
+live on 2026-12-25: `/health` returned `{"ok":true,"version":1}`,
 unauthenticated `/state` returned 401, and authenticated `/state?symbols=ES,NQ`
 returned HTTP 200 with ES 7490.25 and NQ 28246.5 (holiday-closed last bar).
 
 ## Webapp integration
 
-In the Live card, set the relay URL and key in the **Vela relay** row and press
-**Save** or **Connect**. The app stores them in localStorage keys
-`varis.web.velaUrl` and `varis.web.velaKey` (the key input is `type=password`) and
-polls `GET <relayUrl>/state?symbols=ES,NQ` about every 2 seconds while logged in
-and the Live card is visible. The `.vela-live` row shows connection status,
-ES/NQ last prices, the newest bar clock, and age, and reports disconnected,
-unauthorized, stale, offline, and error states. In the Android overlay compact
-strip the relay settings row is hidden and the compact Vela ES/NQ line remains.
+The webapp defaults to `https://vr.bankpipe.workers.dev`, prefills that URL, and
+pairs automatically: when the Rocket login token is present and no relay key is
+stored, it calls `POST <relayUrl>/pair` with `{ "token": <Rocket JWT> }`, saves
+the returned `relayKey` and URL in localStorage (`varis.web.velaUrl`,
+`varis.web.velaKey`), and starts polling `GET <relayUrl>/state?symbols=ES,NQ`
+about every 2 seconds while logged in and the Live card is visible. The key is
+never logged or committed. If pairing returns 401/403 the Live card shows
+`Vela relay: not authorized for this login`; network failures show offline and
+retry. A 401/403 from `/state` triggers one automatic re-pair when the Rocket
+token is still valid. The manual **Vela relay** row remains as an optional
+fallback with a `type=password` key field. In the Android overlay compact strip
+the relay settings row is hidden and the compact Vela ES/NQ line remains.
 
 ## Security notes
 
@@ -221,6 +252,10 @@ strip the relay settings row is hidden and the compact Vela ES/NQ line remains.
   logs, error text, tests, and public pages. Use fake values in tests.
 - The relay compares bearer keys in constant time and never includes secret
   values or upstream response bodies in errors.
+- `POST /pair` returns the relay key only to a browser presenting the owner's
+  own Rocket login token, verified by email claim and a live Rocket API call.
+  Tokens and emails are never logged. Keep `RELAY_ALLOW_ORIGIN` restricted to
+  the hosted webapp origin so other pages cannot call `/pair` or `/state`.
 - The login seed file is written atomically with mode `600`; the profile is
   private and gitignored. Treat `relay/.vela-session.json` like a password.
 - A browser device that uses the webapp can read the relay key from its own

@@ -34,14 +34,52 @@ extension or separate login:
 
 - Uses the same charting token and opens `wss://api.rocketscooter.com/rsindicator`
   with `subscribe@rsindicator|RESILIENCE:<token>`.
-- Shows HG, MHP, HP, DD and ARB for NQ / SP / RU, plus the session chart.
-  Drag to pan, wheel or +/- to zoom, Fit or double-tap to reset.
+- Shows DD, Res, Arb, MRes, WRes for NQ / SP / RU, plus the session chart.
+  Res is the white line, MRes the orange medium-term resistance at MHP, and
+  WRes the blue weekly resistance at HP. Drag to pan, wheel or +/- to zoom,
+  Fit or double-tap to reset.
 - Streams during RTH only. It records only while this page is open; the series
   is saved in `localStorage` (`varis.web.live`) and restored on reload.
 - Reconnects automatically while the app is open and visible. An auth failure
   returns to the login screen. Log out clears the saved series as well.
 
-## Pull logic
+### Vela relay quotes and automatic pairing
+
+- The Live card defaults the relay URL to `https://vr.bankpipe.workers.dev`.
+  When the Rocket login token exists and no relay key is stored, the app calls
+  `POST /pair` with the Rocket JWT, saves the returned key only in this
+  device's localStorage (`varis.web.velaKey`), and polls
+  `GET /state?symbols=ES,NQ` about every 2 seconds while logged in and the
+  Live card is visible.
+- A 401/403 from `/state` triggers one automatic re-pair while the Rocket token
+  is still valid. Pairing denial shows `Vela relay: not authorized for this
+  login`; network failures show offline and retry without blocking the rest of
+  the app.
+- The manual **Vela relay** row remains an optional fallback with a password
+  key field. Compact mode hides the relay settings row but keeps the compact
+  Vela ES/NQ price line.
+
+### Setup-aware HUD and Events toggle
+
+- The full Live card shows a two-index confluence matrix for SP (ES) and NQ
+  with Res, MRes, WRes, ARB, live Vela price, and direction arrows; DD ratio is
+  shared SP and is shown once above the table. Monthly Maps are not faked:
+  the card says `Monthly Maps: check chart`.
+- A bias banner combines DD ratio, ES price vs ES MHP, and SP/NQ RS signs
+  (`Long bias · n/5 confluence`, `Mixed · wait for level`, `Short only with
+  full confluence`, or `No data / pull levels needed`). The one-tap
+  `Events 50/50` toggle persists in `varis.web.eventDay` and switches the
+  verdict to `Event day · stand aside or tiny size` with `Small / Sit out`.
+- Setup cards for ES and NQ use the Pull cache entries (RI, DD bands, MHP/HP,
+  raw ETF zones scaled to futures) plus live Vela prices, SP/NQ RS values and
+  DD. They classify MHP/HP bounces and breaks, lower/upper DD bands, BZB/BrZT
+  liquidity zone setups, and sandwich zones with odds notes, size verdict,
+  confluence n/5, entry level/distance, and stop/target guidance. Without a
+  Pull cache the cards say `Pull levels needed` while the matrix/banner keep
+  working from live RS/DD data.
+- In the compact overlay strip the matrix, banner, cards and relay settings
+  are hidden; a single setup badge line (for example
+  `MHP BOUNCE · LONG · BIG` or `STAND ASIDE`) and the Vela ES/NQ line remain.
 
 ## Pull logic
 

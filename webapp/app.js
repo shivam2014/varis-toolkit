@@ -172,6 +172,776 @@ export function isRelayStale(ageMs, thresholdMs = 120000) {
   return !Number.isFinite(age) || age > thresholdMs;
 }
 
+// ── Vela relay pairing helpers (pure) ───────────────────────────────────────
+
+export const DEFAULT_RELAY_URL = 'https://vr.bankpipe.workers.dev';
+
+export function relayPairPayload(token) {
+  const value = String(token ?? '').trim();
+  return value ? { token: value } : null;
+}
+
+export function relayPairUrl(raw) {
+  const base = relayBaseUrl(raw);
+  return base ? `${base}/pair` : '';
+}
+
+export function parsePairResponse(status, body) {
+  const code = Number(status);
+  if (code === 200 && body && body.ok === true
+    && typeof body.relayKey === 'string' && body.relayKey.trim()) {
+    return {
+      ok: true,
+      relayKey: body.relayKey.trim(),
+      owner: typeof body.owner === 'string' ? body.owner : '',
+      unauthorized: false,
+      error: '',
+    };
+  }
+  if (code === 401 || code === 403) {
+    return {
+      ok: false,
+      relayKey: '',
+      owner: '',
+      unauthorized: true,
+      error: 'Vela relay: not authorized for this login',
+    };
+  }
+  if (code === 503) {
+    return {
+      ok: false,
+      relayKey: '',
+      owner: '',
+      unauthorized: false,
+      error: 'Vela relay: not configured',
+    };
+  }
+  return {
+    ok: false,
+    relayKey: '',
+    owner: '',
+    unauthorized: false,
+    error: 'Vela relay: pairing unavailable',
+  };
+}
+
+// ── setup-aware overlay HUD helpers (pure) ──────────────────────────────────
+
+export const ARB_MULT = { NQ: 22222, SP: 7777, RU: 0 };
+export const SETUP_TICK = 0.25;
+export const CONFLUENCE_MAX = 5;
+
+function finiteNumber(value) {
+  if (value === null || value === undefined || value === '') return null;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : null;
+}
+
+function lastLivePoint(list) {
+  return Array.isArray(list) && list.length ? list[list.length - 1] : null;
+}
+
+export function entryLevels(entry) {
+  if (!entry || !Array.isArray(entry.fields)) return null;
+  const f = entry.fields;
+  const n = (i) => finiteNumber(f[i]) ?? 0;
+  return {
+    root: entry.root || '',
+    month: entry.month || '',
+    ri: n(0),
+    ddU: n(1),
+    ddL: n(2),
+    dynHP: n(3),
+    dynMHP: n(4),
+    hp: n(5),
+    mhp: n(6),
+    etfHp: n(13),
+    etfMhp: n(14),
+    etfPrevClose: n(15),
+    etfOpen: n(16),
+    zones: typeof f[17] === 'string' ? f[17] : '',
+  };
+}
+
+export function parseZoneString(raw) {
+  const out = [];
+  for (const part of String(raw || '').split('|')) {
+    const m = /^(BULL|BEAR):([0-9]+(?:\.[0-9]+)?)-([0-9]+(?:\.[0-9]+)?)$/i.exec(part.trim());
+    if (!m) continue;
+    const a = Number(m[2]);
+    const b = Number(m[3]);
+    if (!Number.isFinite(a) || !Number.isFinite(b)) continue;
+    const lo = Math.min(a, b);
+    const hi = Math.max(a, b);
+    if (!(hi > lo)) continue;
+    out.push({ kind: m[1].toUpperCase(), lo, hi });
+  }
+  return out;
+}
+
+export function zoneScaleFactor(levels) {
+  if (!levels) return 0;
+  const pos = (v) => {
+    const n = finiteNumber(v);
+    return n !== null && n > 0 ? n : 0;
+  };
+  const mhp = pos(levels.mhp);
+  const etfMhp = pos(levels.etfMhp);
+  if (mhp > 0 && etfMhp > 0) return mhp / etfMhp;
+  const hp = pos(levels.hp);
+  const etfHp = pos(levels.etfHp);
+  if (hp > 0 && etfHp > 0) return hp / etfHp;
+  const ddU = pos(levels.ddU);
+  const ddL = pos(levels.ddL);
+  const close = (ddU + ddL) / 2;
+  const prev = pos(levels.etfPrevClose);
+  if (close > 0 && prev > 0) return close / prev;
+  return 0;
+}
+
+export function analyzeZones(raw, levels, price = null) {
+  const factor = zoneScaleFactor(levels);
+  const rawZones = parseZoneString(raw);
+  const bull = [];
+  const bear = [];
+  if (factor > 0) {
+    for (const zone of rawZones) {
+      const scaled = { kind: zone.kind, lo: zone.lo * factor, hi: zone.hi * factor };
+      if (!(scaled.hi > scaled.lo)) continue;
+      if (scaled.kind === 'BULL') bull.push(scaled);
+      else bear.push(scaled);
+    }
+  }
+  bull.sort((a, b) => a.lo - b.lo);
+  bear.sort((a, b) => a.lo - b.lo);
+  const p = finiteNumber(price);
+  const pickPivot = (zones, edge) => {
+    if (!zones.length) return null;
+    let best = null;
+    for (const zone of zones) {
+      const value = edge === 'lo' ? zone.lo : zone.hi;
+      const distance = p !== null ? Math.abs(p - value) : null;
+      const inside = p !== null && p >= zone.lo && p <= zone.hi;
+      const candidate = { value, zone, distance, inside };
+      if (!best || (distance !== null && (best.distance === null || distance < best.distance))) best = candidate;
+    }
+    return best;
+  };
+  const bzb = pickPivot(bull, 'lo');
+  const brzt = pickPivot(bear, 'hi');
+  let pocket = 'none';
+  if (bzb && brzt) pocket = bzb.value > brzt.value ? 'LP' : 'IP';
+  let sandwich = false;
+  for (const bz of bear) {
+    const below = bull.some((uz) => uz.hi <= bz.lo);
+    const above = bull.some((uz) => uz.lo >= bz.hi);
+    if (below && above) {
+      sandwich = true;
+      break;
+    }
+  }
+  let nextBullPivot = null;
+  if (bzb) {
+    const upper = bull.filter((z) => z.lo > bzb.value).sort((a, b) => a.lo - b.lo)[0];
+    if (upper) nextBullPivot = upper.lo;
+  }
+  return { factor, bull, bear, bzb, brzt, pocket, sandwich, nextBullPivot };
+}
+
+export function rsSnapshot(liveSeries = {}, lastArb = {}, lastDD = {}) {
+  const read = (key, arbKey, mult) => {
+    const point = lastLivePoint(liveSeries && liveSeries[key]);
+    const rawArb = finiteNumber(lastArb && lastArb[arbKey]);
+    return {
+      key,
+      res: point ? finiteNumber(point.HG) : null,
+      mres: point ? finiteNumber(point.MHP) : null,
+      wres: point ? finiteNumber(point.HP) : null,
+      arb: rawArb !== null ? rawArb * mult : null,
+    };
+  };
+  return {
+    SP: read('SP', 'SP', ARB_MULT.SP),
+    NQ: read('NQ', 'NQ', ARB_MULT.NQ),
+    dd: finiteNumber(lastDD && lastDD.SP),
+  };
+}
+
+export function velaPrices(velaData) {
+  const symbols = velaData && velaData.symbols ? velaData.symbols : {};
+  const read = (key) => {
+    const entry = symbols[key];
+    if (!entry || entry.error) return { price: null, range: null };
+    const price = finiteNumber(entry.price);
+    const bar = entry.lastBar;
+    const h = bar ? finiteNumber(bar.h) : null;
+    const l = bar ? finiteNumber(bar.l) : null;
+    return { price, range: h !== null && l !== null && h >= l ? h - l : null };
+  };
+  const es = read('ES');
+  const nq = read('NQ');
+  return { ES: es.price, NQ: nq.price, ranges: { ES: es.range, NQ: nq.range } };
+}
+
+export function setupConfluence({ price, levels, rs, dd, direction = 'long' } = {}) {
+  const longSide = direction !== 'short';
+  const p = finiteNumber(price);
+  const d = finiteNumber(dd);
+  const mhp = levels ? finiteNumber(levels.mhp) : null;
+  const hp = levels ? finiteNumber(levels.hp) : null;
+  const mres = rs ? finiteNumber(rs.mres) : null;
+  const wres = rs ? finiteNumber(rs.wres) : null;
+  const checks = [
+    { key: 'dd', label: longSide ? 'DD > 0.5' : 'DD < 0.5', ok: d !== null && (longSide ? d > 0.5 : d < 0.5) },
+    { key: 'mhp', label: longSide ? 'Price above MHP' : 'Price below MHP', ok: p !== null && mhp !== null && mhp > 0 && (longSide ? p > mhp : p < mhp) },
+    { key: 'hp', label: longSide ? 'Price above HP' : 'Price below HP', ok: p !== null && hp !== null && hp > 0 && (longSide ? p > hp : p < hp) },
+    { key: 'mres', label: longSide ? 'MRes > 0' : 'MRes < 0', ok: mres !== null && (longSide ? mres > 0 : mres < 0) },
+    { key: 'wres', label: longSide ? 'WRes > 0' : 'WRes < 0', ok: wres !== null && (longSide ? wres > 0 : wres < 0) },
+  ];
+  const score = checks.filter((c) => c.ok).length;
+  return { score, max: CONFLUENCE_MAX, checks, full: score === CONFLUENCE_MAX };
+}
+
+export function marketBanner({ dd, priceEs, levelsEs, rsSp, rsNq, eventDay = false, hasPull = true } = {}) {
+  if (eventDay) {
+    return {
+      verdict: 'Event day · stand aside or tiny size',
+      size: 'Small / Sit out',
+      tone: 'event',
+      longCount: 0,
+      shortCount: 0,
+      max: CONFLUENCE_MAX,
+      note: 'Events 50/50 is on',
+    };
+  }
+  const d = finiteNumber(dd);
+  const p = finiteNumber(priceEs);
+  const mhp = levelsEs ? finiteNumber(levelsEs.mhp) : null;
+  const spRes = rsSp ? finiteNumber(rsSp.res) : null;
+  const spMres = rsSp ? finiteNumber(rsSp.mres) : null;
+  const nqRes = rsNq ? finiteNumber(rsNq.res) : null;
+  const nqMres = rsNq ? finiteNumber(rsNq.mres) : null;
+  const longChecks = [
+    d !== null && d > 0.5,
+    p !== null && mhp !== null && mhp > 0 && p > mhp,
+    spMres !== null && spMres > 0,
+    nqMres !== null && nqMres > 0,
+    spRes !== null && nqRes !== null && spRes > 0 && nqRes > 0,
+  ];
+  const shortChecks = [
+    d !== null && d < 0.5,
+    p !== null && mhp !== null && mhp > 0 && p < mhp,
+    spMres !== null && spMres < 0,
+    nqMres !== null && nqMres < 0,
+    spRes !== null && nqRes !== null && spRes < 0 && nqRes < 0,
+  ];
+  const longCount = longChecks.filter(Boolean).length;
+  const shortCount = shortChecks.filter(Boolean).length;
+  const any = d !== null
+    || (p !== null && mhp !== null)
+    || spMres !== null || nqMres !== null
+    || spRes !== null || nqRes !== null
+    || (rsSp && finiteNumber(rsSp.wres) !== null)
+    || (rsNq && finiteNumber(rsNq.wres) !== null);
+  if (!any) {
+    return {
+      verdict: 'No data / pull levels needed',
+      size: 'Sit out',
+      tone: 'none',
+      longCount,
+      shortCount,
+      max: CONFLUENCE_MAX,
+      note: hasPull ? '' : 'Pull levels needed',
+    };
+  }
+  let verdict;
+  let size;
+  let tone;
+  if (longCount >= 4 && longCount > shortCount) {
+    verdict = `Long bias · ${longCount}/5 confluence`;
+    tone = 'long';
+    size = longCount === 5 ? 'Big' : 'Medium';
+  } else if (shortCount >= 4 && shortCount > longCount) {
+    verdict = `Short bias · ${shortCount}/5 confluence`;
+    tone = 'short';
+    size = shortCount === 5 ? 'Medium' : 'Small';
+  } else if (d !== null && d < 0.5) {
+    verdict = 'Short only with full confluence';
+    tone = 'short';
+    size = 'Sit out';
+  } else if (!hasPull) {
+    verdict = 'No data / pull levels needed';
+    tone = 'none';
+    size = 'Sit out';
+  } else {
+    verdict = 'Mixed · wait for level';
+    tone = 'mixed';
+    size = 'Sit out';
+  }
+  return {
+    verdict,
+    size,
+    tone,
+    longCount,
+    shortCount,
+    max: CONFLUENCE_MAX,
+    note: hasPull ? '' : 'Pull levels needed',
+  };
+}
+
+function chooseTarget(entry, direction, levels, zones, stopDist, arb, targetPivot) {
+  const candidates = [];
+  const add = (value, name) => {
+    const v = finiteNumber(value);
+    if (v !== null && v > 0) candidates.push({ value: v, name });
+  };
+  if (levels) {
+    add(levels.mhp, 'MHP');
+    add(levels.hp, 'HP');
+    add(levels.ddU, 'upper DD');
+    add(levels.ddL, 'lower DD');
+  }
+  if (zones) {
+    if (zones.bzb) add(zones.bzb.value, 'BZB');
+    if (zones.brzt) add(zones.brzt.value, 'BrZT');
+    if (zones.nextBullPivot) add(zones.nextBullPivot, 'next bull zone');
+  }
+  if (targetPivot) add(targetPivot, 'next bull zone');
+  let best = null;
+  for (const c of candidates) {
+    if (direction === 'long' ? c.value <= entry : c.value >= entry) continue;
+    if (!best || Math.abs(c.value - entry) < Math.abs(best.value - entry)) best = c;
+  }
+  if (best) return best;
+  const fallback = Math.max(Number(stopDist) || 0, Math.abs(Number(arb) || 0), SETUP_TICK);
+  return {
+    value: entry + (direction === 'long' ? 1 : -1) * fallback,
+    name: 'ARB/pivot',
+  };
+}
+
+export function evaluateSymbolSetup({
+  root = '',
+  price = null,
+  levels = null,
+  rs = null,
+  dd = null,
+  barRange = 0,
+  eventDay = false,
+} = {}) {
+  const p = finiteNumber(price);
+  const d = finiteNumber(dd);
+  const lvl = levels || null;
+  const rsObj = rs || null;
+  const confLong = setupConfluence({ price: p, levels: lvl, rs: rsObj, dd: d, direction: 'long' });
+  const confShort = setupConfluence({ price: p, levels: lvl, rs: rsObj, dd: d, direction: 'short' });
+  const inactive = (name, badge, note, needsPull = false) => ({
+    root,
+    active: false,
+    actionable: false,
+    needsPull,
+    name,
+    badge,
+    direction: 'none',
+    stat: note || '',
+    size: 'Sit out',
+    note: note || '',
+    entry: null,
+    stop: null,
+    target: null,
+    confluence: confLong.score >= confShort.score ? confLong : confShort,
+    priority: 0,
+    distance: null,
+    eventDay: !!eventDay,
+  });
+  const hasLevels = !!(lvl && (lvl.ri > 0 || lvl.mhp > 0 || lvl.hp > 0 || lvl.ddU > 0 || lvl.ddL > 0 || lvl.zones));
+  if (!hasLevels) return inactive('Pull levels needed', 'PULL LEVELS NEEDED', 'Pull levels needed', true);
+  if (p === null) return inactive('No setup at price', 'STAND ASIDE', 'Waiting for Vela live price');
+
+  const ri = lvl.ri > 0 ? lvl.ri : 0;
+  const tol = Math.max(ri * 0.15, SETUP_TICK * 2);
+  const mres = rsObj ? finiteNumber(rsObj.mres) : null;
+  const wres = rsObj ? finiteNumber(rsObj.wres) : null;
+  const arb = rsObj ? finiteNumber(rsObj.arb) : null;
+  const range = finiteNumber(barRange);
+  const stopDist = Math.max(ri, range !== null && range > 0 ? range : 0, arb !== null ? Math.abs(arb) : 0, SETUP_TICK);
+  const zones = analyzeZones(lvl.zones, lvl, p);
+  const candidates = [];
+  const add = (spec) => {
+    const direction = spec.direction || 'none';
+    const entryPrice = finiteNumber(spec.levelPrice);
+    const distance = entryPrice !== null ? Math.abs(p - entryPrice) : null;
+    let stop = null;
+    let target = null;
+    if ((direction === 'long' || direction === 'short') && entryPrice !== null) {
+      const sign = direction === 'long' ? 1 : -1;
+      const stopValue = roundPrice(entryPrice - sign * stopDist, SETUP_TICK);
+      stop = { value: stopValue, distance: stopDist, basis: 'max(RI, 1m candle, |ARB|)' };
+      const targetInfo = chooseTarget(entryPrice, direction, lvl, zones, stopDist, arb, spec.targetPivot);
+      const targetValue = roundPrice(targetInfo.value, SETUP_TICK);
+      target = {
+        value: targetValue,
+        name: targetInfo.name,
+        label: `${targetInfo.name} ${targetValue.toFixed(2)}`,
+      };
+    }
+    const size = eventDay && spec.size !== 'Sit out' ? 'Small' : spec.size;
+    const note = spec.note
+      ? (eventDay ? `${spec.note} · Event day: stand aside or tiny size` : spec.note)
+      : (eventDay ? 'Event day: stand aside or tiny size' : '');
+    candidates.push({
+      root,
+      active: true,
+      actionable: direction === 'long' || direction === 'short',
+      needsPull: false,
+      name: spec.name,
+      badge: spec.badge,
+      direction,
+      stat: spec.stat,
+      size,
+      note,
+      entry: { name: spec.levelName || 'Level', price: entryPrice, distance },
+      stop,
+      target,
+      confluence: spec.confluence || (direction === 'short' ? confShort : confLong),
+      priority: spec.priority || 0,
+      distance,
+      eventDay: !!eventDay,
+    });
+  };
+
+  if (lvl.mhp > 0 && Math.abs(p - lvl.mhp) <= tol) {
+    if (p > lvl.mhp && mres !== null && mres > 0) {
+      const big = d !== null && d > 0.5;
+      add({
+        name: 'MHP Bounce · Long',
+        badge: 'MHP BOUNCE · LONG',
+        direction: 'long',
+        stat: '84% all days · ~90% confluence',
+        size: big ? 'Big' : 'Small',
+        note: big ? 'MRes + DD > 0.5 support' : 'Smaller size: needs MRes + DD > 0.5 for Big',
+        levelName: 'MHP',
+        levelPrice: lvl.mhp,
+        priority: 60,
+        confluence: confLong,
+      });
+    } else if (p < lvl.mhp && mres !== null && mres < 0 && d !== null && d < 0.5) {
+      if (confShort.full) {
+        add({
+          name: 'MHP Bounce · Short',
+          badge: 'MHP BOUNCE · SHORT',
+          direction: 'short',
+          stat: '~91% with full confluence',
+          size: 'Medium',
+          note: 'Short only with full confluence',
+          levelName: 'MHP',
+          levelPrice: lvl.mhp,
+          priority: 58,
+          confluence: confShort,
+        });
+      } else {
+        add({
+          name: 'MHP Break watch',
+          badge: 'MHP BREAK · WATCH',
+          direction: 'none',
+          stat: 'Break down ~16% · short only with full confluence',
+          size: 'Sit out',
+          note: 'Near MHP, not a clean bounce; wait for confluence',
+          levelName: 'MHP',
+          levelPrice: lvl.mhp,
+          priority: 30,
+          confluence: confShort,
+        });
+      }
+    } else {
+      const breakingUp = p > lvl.mhp;
+      const bestConf = confLong.score >= confShort.score ? confLong : confShort;
+      add({
+        name: 'MHP Break watch',
+        badge: 'MHP BREAK · WATCH',
+        direction: 'none',
+        stat: breakingUp
+          ? 'Break above ~9% rare · chase small only with confluence'
+          : 'Break down ~16% · chase small/short only with confluence',
+        size: bestConf.score >= 4 ? 'Small' : 'Sit out',
+        note: 'Near MHP, not a clean bounce; wait for confluence',
+        levelName: 'MHP',
+        levelPrice: lvl.mhp,
+        priority: 30,
+        confluence: bestConf,
+      });
+    }
+  }
+
+  if (lvl.hp > 0 && Math.abs(p - lvl.hp) <= tol) {
+    if (p > lvl.hp && wres !== null && wres > 0) {
+      const big = d !== null && d > 0.5;
+      add({
+        name: 'HP Bounce · Long',
+        badge: 'HP BOUNCE · LONG',
+        direction: 'long',
+        stat: '82.5% · ~90% confluence',
+        size: big ? 'Big' : 'Small',
+        note: big ? 'WRes + DD > 0.5 support' : 'Smaller size: needs WRes + DD > 0.5 for Big',
+        levelName: 'HP',
+        levelPrice: lvl.hp,
+        priority: 50,
+        confluence: confLong,
+      });
+    } else {
+      add({
+        name: 'HP Break watch',
+        badge: 'HP BREAK · WATCH',
+        direction: 'none',
+        stat: 'HP break 44/56 coin flip · no short · chase small only with confluence',
+        size: confLong.score >= 4 ? 'Small' : 'Sit out',
+        note: 'No short at HP; wait for confluence',
+        levelName: 'HP',
+        levelPrice: lvl.hp,
+        priority: 25,
+        confluence: confLong,
+      });
+    }
+  }
+
+  if (lvl.ddL > 0 && Math.abs(p - lvl.ddL) <= tol) {
+    const strong = d !== null && d > 0.5;
+    const weak = d !== null && d < 0.5;
+    add({
+      name: 'Lower DD Band · Long',
+      badge: 'LOWER DD · LONG',
+      direction: 'long',
+      stat: '92% close above lower DD band',
+      size: strong ? 'Big' : 'Small',
+      note: weak
+        ? 'DD < 0.5 · all-three-bearish caution, smaller size'
+        : strong
+          ? 'Strong when DD > 0.5'
+          : 'Use smaller size without DD',
+      levelName: 'DDL',
+      levelPrice: lvl.ddL,
+      priority: weak ? 40 : 55,
+      confluence: confLong,
+    });
+  }
+
+  if (lvl.ddU > 0 && Math.abs(p - lvl.ddU) <= tol) {
+    const bearish = d !== null && d < 0.5;
+    if (bearish && confShort.full) {
+      add({
+        name: 'Upper DD Band · Short',
+        badge: 'UPPER DD · SHORT',
+        direction: 'short',
+        stat: 'Full reversal short only with DD < 0.5 + full confluence',
+        size: 'Medium',
+        note: 'Full reversal short · full confluence',
+        levelName: 'DDU',
+        levelPrice: lvl.ddU,
+        priority: 54,
+        confluence: confShort,
+      });
+    } else {
+      add({
+        name: 'Upper DD Band · Scalp only',
+        badge: 'UPPER DD · SCALP',
+        direction: 'none',
+        stat: 'DD > 0.5 · scalp only / first support / do not hold',
+        size: 'Sit out',
+        note: 'Scalp only / first support / do not hold; needs DD < 0.5 + full confluence for a short reversal',
+        levelName: 'DDU',
+        levelPrice: lvl.ddU,
+        priority: 20,
+        confluence: confShort,
+      });
+    }
+  }
+
+  if (zones.bzb && (zones.bzb.inside || zones.bzb.distance <= tol)) {
+    const strong = d !== null && d > 0.5;
+    const notes = [];
+    if (zones.sandwich) notes.push('Bear zone between two bull zones · target upper BZB');
+    if (zones.pocket === 'LP') notes.push('Liquidity pocket (bull above bear)');
+    else if (zones.pocket === 'IP') notes.push('LP -> IP retest watch');
+    if (!strong) notes.push(d !== null ? 'DD < 0.5 lower confidence' : 'DD unavailable');
+    add({
+      name: zones.sandwich ? 'Sandwich · LP Long (BZB)' : 'LP Long · BZB',
+      badge: zones.sandwich ? 'SANDWICH · LONG' : 'LP LONG · BZB',
+      direction: 'long',
+      stat: 'Buy BZB/BrZT every time · Big with DD > 0.5, medium otherwise',
+      size: strong ? 'Big' : 'Medium',
+      note: notes.join(' · '),
+      levelName: 'BZB',
+      levelPrice: zones.bzb.value,
+      priority: strong ? 54 : 40,
+      confluence: confLong,
+      targetPivot: zones.nextBullPivot || null,
+    });
+  }
+
+  if (zones.brzt && (zones.brzt.inside || zones.brzt.distance <= tol)) {
+    if (d !== null && d > 0.5) {
+      add({
+        name: 'BrZT Long · Liquidity pocket',
+        badge: 'BRZT · LONG',
+        direction: 'long',
+        stat: 'DD > 0.5: long liquidity pocket · do not short',
+        size: 'Medium',
+        note: 'Do not short BrZT while DD > 0.5 · LP -> IP retest watch',
+        levelName: 'BrZT',
+        levelPrice: zones.brzt.value,
+        priority: 48,
+        confluence: confLong,
+      });
+    } else if (d !== null && d < 0.5 && confShort.full) {
+      add({
+        name: 'BrZT Short',
+        badge: 'BRZT · SHORT',
+        direction: 'short',
+        stat: 'BrZT short · DD < 0.5 + full confluence',
+        size: 'Medium',
+        note: 'Full confluence short only with DD < 0.5',
+        levelName: 'BrZT',
+        levelPrice: zones.brzt.value,
+        priority: 54,
+        confluence: confShort,
+      });
+    } else {
+      add({
+        name: 'BrZT · Stand aside',
+        badge: 'STAND ASIDE',
+        direction: 'none',
+        stat: 'BrZT: stand aside unless DD < 0.5 + full confluence',
+        size: 'Sit out',
+        note: d !== null && d < 0.5 ? 'DD < 0.5 but not full confluence' : 'Stand aside at BrZT',
+        levelName: 'BrZT',
+        levelPrice: zones.brzt.value,
+        priority: 15,
+        confluence: confShort,
+      });
+    }
+  }
+
+  if (!candidates.length) {
+    return inactive('No setup at price', 'STAND ASIDE', `No relevant level within ${tol.toFixed(2)} pts`);
+  }
+  candidates.sort((a, b) => (a.distance ?? Infinity) - (b.distance ?? Infinity)
+    || b.priority - a.priority);
+  return candidates[0];
+}
+
+export function confluenceMatrix({ liveSeries = {}, lastArb = {}, lastDD = {}, velaData = null } = {}) {
+  const snap = rsSnapshot(liveSeries, lastArb, lastDD);
+  const prices = velaPrices(velaData);
+  return {
+    dd: snap.dd,
+    rows: [
+      {
+        key: 'SP', root: 'ES', label: 'SP (ES)',
+        res: snap.SP.res, mres: snap.SP.mres, wres: snap.SP.wres,
+        arb: snap.SP.arb, price: prices.ES,
+      },
+      {
+        key: 'NQ', root: 'NQ', label: 'NQ',
+        res: snap.NQ.res, mres: snap.NQ.mres, wres: snap.NQ.wres,
+        arb: snap.NQ.arb, price: prices.NQ,
+      },
+    ],
+  };
+}
+
+export function compactSetupBadge(setup, eventDay = false) {
+  if (eventDay) return 'EVENT · STAND ASIDE';
+  if (!setup) return 'STAND ASIDE';
+  if (setup.needsPull) return 'PULL LEVELS NEEDED';
+  if (!setup.active) return 'STAND ASIDE';
+  const base = String(setup.badge || setup.name || 'STAND ASIDE').toUpperCase();
+  if (setup.direction === 'long' || setup.direction === 'short') {
+    return `${base} · ${String(setup.size || 'Sit out').toUpperCase()}`;
+  }
+  return base;
+}
+
+export function evaluateSetupBoard({
+  cacheEntries = [],
+  liveSeries = {},
+  lastArb = {},
+  lastDD = {},
+  velaData = null,
+  eventDay = false,
+} = {}) {
+  const entries = Array.isArray(cacheEntries) ? cacheEntries : [];
+  const snap = rsSnapshot(liveSeries, lastArb, lastDD);
+  const prices = velaPrices(velaData);
+  const esEntry = entries.find((e) => e && e.root === 'ES') || null;
+  const nqEntry = entries.find((e) => e && e.root === 'NQ') || null;
+  const esLevels = entryLevels(esEntry);
+  const nqLevels = entryLevels(nqEntry);
+  const es = evaluateSymbolSetup({
+    root: 'ES', price: prices.ES, levels: esLevels, rs: snap.SP,
+    dd: snap.dd, barRange: prices.ranges.ES, eventDay,
+  });
+  const nq = evaluateSymbolSetup({
+    root: 'NQ', price: prices.NQ, levels: nqLevels, rs: snap.NQ,
+    dd: snap.dd, barRange: prices.ranges.NQ, eventDay,
+  });
+  const rank = (setup) => {
+    if (!setup) return -1;
+    if (setup.needsPull || !setup.active) return 0;
+    return Number(setup.priority) || 0;
+  };
+  const esRank = rank(es);
+  const nqRank = rank(nq);
+  let primary;
+  if (esRank > nqRank) primary = es;
+  else if (nqRank > esRank) primary = nq;
+  else if (esRank === nqRank && esRank > 0) {
+    primary = (es.distance ?? Infinity) <= (nq.distance ?? Infinity) ? es : nq;
+  } else if (es && es.needsPull) primary = es;
+  else if (nq && nq.needsPull) primary = nq;
+  else primary = es || nq || null;
+  const banner = marketBanner({
+    dd: snap.dd,
+    priceEs: prices.ES,
+    levelsEs: esLevels,
+    rsSp: snap.SP,
+    rsNq: snap.NQ,
+    eventDay,
+    hasPull: !!(esLevels || nqLevels),
+  });
+  const matrix = confluenceMatrix({ liveSeries, lastArb, lastDD, velaData });
+  return {
+    es,
+    nq,
+    primary,
+    badge: compactSetupBadge(primary, eventDay),
+    banner,
+    matrix,
+    hasPull: !!(esLevels || nqLevels),
+    prices,
+    snapshot: snap,
+  };
+}
+
+export function directionOf(value) {
+  const n = finiteNumber(value);
+  if (n === null || n === 0) return 'flat';
+  return n > 0 ? 'up' : 'down';
+}
+
+export function signedDisplay(value, decimals = 2) {
+  const n = finiteNumber(value);
+  if (n === null) return '—';
+  if (n === 0) return (0).toFixed(decimals);
+  return `${n > 0 ? '+' : ''}${n.toFixed(decimals)}`;
+}
+
+export function valueWithArrow(value, decimals = 2) {
+  const n = finiteNumber(value);
+  if (n === null) return '—';
+  if (n === 0) return (0).toFixed(decimals);
+  return `${n > 0 ? '▲' : '▼'} ${n > 0 ? '+' : ''}${n.toFixed(decimals)}`;
+}
+
 // ── tick arithmetic ──────────────────────────────────────────────────────────
 
 export function decimalsOf(value) {
@@ -842,6 +1612,25 @@ function initUi() {
     velaKey: $('velaKey'),
     velaSave: $('velaSave'),
     velaConnect: $('velaConnect'),
+    setupBadge: $('setupBadge'),
+    setupBanner: $('setupBanner'),
+    setupVerdict: $('setupVerdict'),
+    setupSize: $('setupSize'),
+    setupNote: $('setupNote'),
+    eventsToggle: $('eventsToggle'),
+    setupDD: $('setupDD'),
+    mSPres: $('mSPres'),
+    mSPmres: $('mSPmres'),
+    mSPwres: $('mSPwres'),
+    mSParb: $('mSParb'),
+    mSPprice: $('mSPprice'),
+    mNQres: $('mNQres'),
+    mNQmres: $('mNQmres'),
+    mNQwres: $('mNQwres'),
+    mNQarb: $('mNQarb'),
+    mNQprice: $('mNQprice'),
+    setupCardES: $('setupCardES'),
+    setupCardNQ: $('setupCardNQ'),
   };
   if (!el.loginCard) return;
 
@@ -854,8 +1643,9 @@ function initUi() {
     live: 'varis.web.live', tab: 'varis.web.tab',
     tz: 'varis.web.tz',
     velaUrl: 'varis.web.velaUrl', velaKey: 'varis.web.velaKey',
+    eventDay: 'varis.web.eventDay',
   };
-  const CACHE_VERSION = 1;
+  const CACHE_VERSION = 2;
   const get = (k) => { try { return localStorage.getItem(k) || ''; } catch { return ''; } };
   const set = (k, v) => { try { localStorage.setItem(k, v); } catch { /* ignore */ } };
   const del = (k) => { try { localStorage.removeItem(k); } catch { /* ignore */ } };
@@ -933,6 +1723,7 @@ function initUi() {
       fetchedAt: res.fetchedAt,
       block: res.block,
       symbols: res.symbols,
+      entries: res.entries,
       sources: res.sources,
       stats: res.stats,
       optionsSkipped: !!res.optionsSkipped,
@@ -949,8 +1740,7 @@ function initUi() {
   // ── RS Live (resilience) inside the same page ─────────────────────────────
   const LIVE_VERSION = 1;
   const LIVE_SOCKET = 'wss://api.rocketscooter.com/rsindicator';
-  const ARB_MULT = { NQ: 22222, SP: 7777, RU: 0 };
-  const LIVE_COLORS = { HG: '#7fb2ff', MHP: '#f0a020', HP: '#b8c0cc' };
+  const LIVE_COLORS = { HG: '#d8dfe7', MHP: '#f0a020', HP: '#7fb2ff' };
   let liveSeries = { NQ: [], SP: [], RU: [] };
   let lastArb = { NQ: null, SP: null, RU: null };
   let lastDD = { NQ: null, SP: null, RU: null };
@@ -970,15 +1760,19 @@ function initUi() {
     : (get(K.tab) === 'live' || location.hash === '#live') ? 'live' : 'pull';
 
   // ── Vela live quote relay ─────────────────────────────────────────────────
-  let velaUrl = get(K.velaUrl);
+  let velaUrl = relayBaseUrl(get(K.velaUrl)) || DEFAULT_RELAY_URL;
   let velaKey = get(K.velaKey);
   let velaTimer = null;
   let velaInFlight = false;
   let velaSeq = 0;
+  let velaPairInFlight = false;
+  let velaPairRetryAt = 0;
+  let velaSession = 0;
   let velaData = null;
   let velaState = 'disconnected';
   let velaErr = '';
   let velaFormError = '';
+  let eventsDay = get(K.eventDay) === '1';
 
   function saveLive() {
     if (liveSaveT) { clearTimeout(liveSaveT); liveSaveT = null; }
@@ -1141,13 +1935,14 @@ function initUi() {
             : 'after hours · RTH closed';
     }
     el.lvHG.textContent = 'Res ' + fmtLive(last.HG);
-    el.lvMHP.textContent = 'MHP ' + fmtLive(last.MHP);
-    el.lvHP.textContent = 'HP ' + fmtLive(last.HP);
+    el.lvMHP.textContent = 'MRes ' + fmtLive(last.MHP);
+    el.lvHP.textContent = 'WRes ' + fmtLive(last.HP);
     el.lvDD.textContent = 'DD ' + (Number.isFinite(lastDD.SP) ? lastDD.SP.toFixed(2) : '—');
     const mult = ARB_MULT[liveKeep];
     el.lvARB.textContent = mult && Number.isFinite(lastArb[liveKeep])
       ? 'Arb ' + (lastArb[liveKeep] * mult).toFixed(2) + ' pts'
       : 'Arb —';
+    renderSetupHud();
 
     if (el.liveCard.classList.contains('hidden')) return;
     const cv = el.liveCanvas;
@@ -1238,7 +2033,7 @@ function initUi() {
     let lx = 8;
     ctx.font = '9px -apple-system, Helvetica, Arial';
     ctx.textAlign = 'left';
-    for (const item of [['HG', '#7fb2ff'], ['MHP', '#f0a020'], ['HP', '#b8c0cc']]) {
+    for (const item of [['HG', LIVE_COLORS.HG], ['MHP', LIVE_COLORS.MHP], ['HP', LIVE_COLORS.HP]]) {
       ctx.fillStyle = item[1];
       ctx.fillRect(lx, 11, 9, 2);
       ctx.fillStyle = '#a9b8c8';
@@ -1381,8 +2176,114 @@ function initUi() {
     return { url: relayBaseUrl(velaUrl), key: String(velaKey || '').trim() };
   }
 
+  async function currentRocketToken() {
+    if (token && decodeJwtExp(token) > Date.now() + 60000) return token;
+    const restored = get(K.token);
+    if (restored && decodeJwtExp(restored) > Date.now() + 60000) {
+      token = restored;
+      return token;
+    }
+    return '';
+  }
+
+  async function pairVelaRelay({ force = false } = {}) {
+    if (velaPairInFlight) return false;
+    if (!force && velaState === 'unauthorized') return false;
+    const cfg = velaConfig();
+    if (!cfg.url) {
+      velaFormError = 'enter a valid http(s) relay URL';
+      renderVela();
+      return false;
+    }
+    velaPairInFlight = true;
+    const session = velaSession;
+    let timer = null;
+    try {
+      const rocket = await currentRocketToken();
+      if (!rocket) return false;
+      const payload = relayPairPayload(rocket);
+      if (!payload) return false;
+      if (!velaData) {
+        velaState = 'pairing';
+        velaErr = '';
+        renderVela();
+      }
+      const ctl = new AbortController();
+      timer = setTimeout(() => { try { ctl.abort(); } catch { /* ignore */ } }, 10000);
+      const res = await fetch(relayPairUrl(cfg.url), {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(payload),
+        signal: ctl.signal,
+        cache: 'no-store',
+      });
+      let body = null;
+      try { body = await res.json(); } catch { body = null; }
+      if (session !== velaSession) return false;
+      const parsed = parsePairResponse(res.status, body);
+      if (parsed.ok) {
+        velaUrl = cfg.url;
+        velaKey = parsed.relayKey;
+        set(K.velaUrl, velaUrl);
+        set(K.velaKey, velaKey);
+        if (el.velaUrl) el.velaUrl.value = velaUrl;
+        if (el.velaKey) el.velaKey.value = velaKey;
+        velaFormError = '';
+        velaErr = '';
+        velaData = null;
+        velaState = 'connecting';
+        velaPairRetryAt = 0;
+        renderVela();
+        pollVela();
+        return true;
+      }
+      if (parsed.unauthorized) {
+        velaKey = '';
+        del(K.velaKey);
+        if (el.velaKey) el.velaKey.value = '';
+        velaData = null;
+        velaErr = parsed.error;
+        velaState = 'unauthorized';
+        renderVela();
+        return false;
+      }
+      velaData = null;
+      velaErr = parsed.error;
+      velaState = 'error';
+      velaPairRetryAt = Date.now() + 15000;
+      renderVela();
+      return false;
+    } catch (e) {
+      if (session !== velaSession) return false;
+      const aborted = e && (e.name === 'AbortError' || /abort/i.test(String(e.message || '')));
+      velaErr = aborted ? 'Vela relay: timed out, retrying' : 'Vela relay: offline, retrying';
+      velaState = aborted ? 'timeout' : 'offline';
+      velaPairRetryAt = Date.now() + 10000;
+      renderVela();
+      return false;
+    } finally {
+      if (timer) clearTimeout(timer);
+      velaPairInFlight = false;
+    }
+  }
+
+  async function ensureVelaRelay({ force = false } = {}) {
+    const cfg = velaConfig();
+    if (!cfg.url) return false;
+    if (cfg.key) {
+      if (velaLiveVisible()) pollVela();
+      return true;
+    }
+    if (!force) {
+      if (velaState === 'unauthorized') return false;
+      if (Date.now() < velaPairRetryAt) return false;
+    }
+    return pairVelaRelay({ force });
+  }
+
   function renderVela() {
     if (!el.velaLive) return;
+    renderSetupHud();
     if (velaFormError) {
       el.velaLive.dataset.state = 'error';
       el.velaStatus.textContent = 'error';
@@ -1395,19 +2296,39 @@ function initUi() {
     }
     const cfg = velaConfig();
     if (!cfg.url || !cfg.key) {
-      el.velaLive.dataset.state = 'disconnected';
-      el.velaStatus.textContent = 'disconnected';
-      el.velaStatus.title = 'Set the Vela relay URL and key';
+      let state = 'disconnected';
+      let status = 'disconnected';
+      let note = 'set relay URL and key';
+      if (velaState === 'unauthorized') {
+        state = 'auth';
+        status = 'not authorized';
+        note = 'Vela relay: not authorized for this login';
+      } else if (velaState === 'pairing') {
+        state = 'connecting';
+        status = 'pairing';
+        note = 'pairing Vela relay…';
+      } else if (velaState === 'offline' || velaState === 'timeout' || velaState === 'error' || velaState === 'auth') {
+        state = 'error';
+        status = velaState === 'auth' ? 'key rejected' : velaState;
+        note = velaErr || 'Vela relay unavailable';
+      } else if (!cfg.url) {
+        note = 'set relay URL';
+      }
+      el.velaLive.dataset.state = state;
+      el.velaStatus.textContent = status;
+      el.velaStatus.title = note;
       el.velaES.textContent = 'ES —';
       el.velaNQ.textContent = 'NQ —';
-      el.velaAge.textContent = 'set relay URL and key';
-      el.velaAge.title = '';
+      el.velaAge.textContent = note;
+      el.velaAge.title = note;
       return;
     }
     const data = velaData;
     if (!data) {
       const labels = {
         connecting: 'connecting',
+        pairing: 'pairing',
+        unauthorized: 'not authorized',
         auth: 'key rejected',
         offline: 'offline',
         timeout: 'timeout',
@@ -1416,14 +2337,16 @@ function initUi() {
       const label = labels[velaState] || 'waiting';
       const notes = {
         connecting: 'connecting…',
+        pairing: 'pairing Vela relay…',
+        unauthorized: 'Vela relay: not authorized for this login',
         auth: 'relay key rejected',
-        offline: 'relay unreachable',
-        timeout: 'relay timed out',
-        error: velaErr || 'relay error',
+        offline: velaErr || 'Vela relay: offline, retrying',
+        timeout: velaErr || 'Vela relay: timed out, retrying',
+        error: velaErr || 'Vela relay unavailable',
       };
       const age = notes[velaState] || velaErr || 'waiting for relay';
       el.velaLive.dataset.state = velaState === 'connecting' ? 'connecting'
-        : velaState === 'auth' ? 'auth'
+        : ['auth', 'unauthorized'].includes(velaState) ? 'auth'
           : ['offline', 'timeout', 'error'].includes(velaState) ? 'error' : 'disconnected';
       el.velaStatus.textContent = label;
       el.velaStatus.title = velaErr || age;
@@ -1496,7 +2419,7 @@ function initUi() {
     const rawUrl = String(el.velaUrl ? el.velaUrl.value : velaUrl).trim();
     const rawKey = String(el.velaKey ? el.velaKey.value : velaKey).trim();
     if (!rawUrl && !rawKey) {
-      velaUrl = '';
+      velaUrl = DEFAULT_RELAY_URL;
       velaKey = '';
       velaFormError = '';
       del(K.velaUrl);
@@ -1504,12 +2427,13 @@ function initUi() {
       velaData = null;
       velaErr = '';
       velaState = 'disconnected';
-      if (el.velaUrl) el.velaUrl.value = '';
+      velaPairRetryAt = 0;
+      if (el.velaUrl) el.velaUrl.value = velaUrl;
       if (el.velaKey) el.velaKey.value = '';
       renderVela();
       return false;
     }
-    const url = relayBaseUrl(rawUrl);
+    const url = relayBaseUrl(rawUrl || DEFAULT_RELAY_URL);
     if (!url) {
       velaFormError = 'enter a valid http(s) relay URL';
       renderVela();
@@ -1518,13 +2442,13 @@ function initUi() {
     velaFormError = '';
     velaUrl = url;
     velaKey = rawKey;
-    if (url) set(K.velaUrl, url);
-    else del(K.velaUrl);
+    set(K.velaUrl, url);
     if (rawKey) set(K.velaKey, rawKey);
     else del(K.velaKey);
     if (el.velaUrl) el.velaUrl.value = url;
     velaData = null;
     velaErr = '';
+    velaPairRetryAt = 0;
     velaState = rawKey ? 'connecting' : 'disconnected';
     renderVela();
     return !!(url && rawKey);
@@ -1535,10 +2459,22 @@ function initUi() {
     if (!velaLiveVisible()) return;
     const cfg = velaConfig();
     if (!cfg.url || !cfg.key) {
-      velaData = null;
-      velaErr = '';
-      velaState = 'disconnected';
+      if (!cfg.url) {
+        velaData = null;
+        velaErr = 'set relay URL';
+        velaState = 'disconnected';
+        renderVela();
+        return;
+      }
+      if (velaState === 'pairing' || velaState === 'unauthorized') {
+        renderVela();
+        return;
+      }
+      if (!velaData && !['offline', 'timeout', 'error', 'auth'].includes(velaState)) {
+        velaState = 'connecting';
+      }
       renderVela();
+      if (Date.now() >= velaPairRetryAt) pairVelaRelay();
       return;
     }
     velaInFlight = true;
@@ -1560,9 +2496,14 @@ function initUi() {
       try { body = await res.json(); } catch { body = null; }
       if (seq !== velaSeq) return;
       if (res.status === 401 || res.status === 403) {
+        velaKey = '';
+        del(K.velaKey);
+        if (el.velaKey) el.velaKey.value = '';
+        velaData = null;
         velaState = 'auth';
         velaErr = 'relay key rejected';
         renderVela();
+        if (Date.now() >= velaPairRetryAt) pairVelaRelay();
         return;
       }
       if (!res.ok || !body || !body.ok) {
@@ -1584,6 +2525,7 @@ function initUi() {
       velaState = 'live';
       velaErr = '';
       velaFormError = '';
+      velaPairRetryAt = 0;
       renderVela();
     } catch (e) {
       if (seq !== velaSeq) return;
@@ -1612,16 +2554,18 @@ function initUi() {
   }
 
   function initVelaUi() {
-    if (el.velaUrl) el.velaUrl.value = velaUrl;
+    if (el.velaUrl) el.velaUrl.value = velaUrl || DEFAULT_RELAY_URL;
     if (el.velaKey) el.velaKey.value = velaKey;
     if (el.velaSave) {
       el.velaSave.addEventListener('click', () => {
         if (saveVelaSettings()) pollVela();
+        else if (!velaKey) ensureVelaRelay();
       });
     }
     if (el.velaConnect) {
       el.velaConnect.addEventListener('click', () => {
         if (saveVelaSettings()) pollVela();
+        else ensureVelaRelay({ force: true });
       });
     }
     [el.velaUrl, el.velaKey].forEach((input) => {
@@ -1629,6 +2573,119 @@ function initUi() {
       input.addEventListener('input', () => { if (velaFormError) { velaFormError = ''; renderVela(); } });
     });
     renderVela();
+  }
+
+  // ── setup-aware overlay HUD UI ───────────────────────────────────────────
+  function fmtHudPrice(value) {
+    const n = Number(value);
+    return Number.isFinite(n) ? n.toFixed(2) : '—';
+  }
+
+  function renderSetupCard(card, setup) {
+    if (!card) return;
+    const field = (name) => card.querySelector(`[data-f="${name}"]`);
+    const set = (name, text) => {
+      const node = field(name);
+      if (node) node.textContent = text || '';
+    };
+    if (!setup) {
+      set('size', 'Sit out');
+      set('name', 'Pull levels needed');
+      set('odds', 'Pull levels needed');
+      set('meta', '');
+      set('level', '');
+      set('stop', '');
+      set('note', 'Pull levels needed');
+      card.dataset.tone = 'none';
+      return;
+    }
+    set('size', setup.size || 'Sit out');
+    set('name', setup.name || 'No setup at price');
+    set('odds', setup.stat || '');
+    const conf = setup.confluence || { score: 0, max: CONFLUENCE_MAX };
+    const dirText = setup.direction === 'long' || setup.direction === 'short'
+      ? setup.direction.toUpperCase()
+      : 'WATCH';
+    set('meta', `Confluence ${conf.score}/${conf.max || CONFLUENCE_MAX} · ${dirText}`);
+    if (setup.entry && setup.entry.price !== null && setup.entry.price !== undefined) {
+      set('level', `Entry ${setup.entry.name} ${fmtHudPrice(setup.entry.price)} · ${fmtHudPrice(setup.entry.distance)} away`);
+    } else {
+      set('level', '');
+    }
+    if (setup.stop && setup.target) {
+      set('stop', `Stop ${fmtHudPrice(setup.stop.value)} · Target ${setup.target.label}`);
+    } else {
+      set('stop', '');
+    }
+    set('note', setup.needsPull ? 'Pull levels needed' : (setup.note || ''));
+    card.dataset.tone = setup.direction === 'long' ? 'long'
+      : setup.direction === 'short' ? 'short'
+        : setup.needsPull ? 'none' : 'wait';
+  }
+
+  function renderMatrixCell(node, value) {
+    if (!node) return;
+    node.textContent = valueWithArrow(value);
+    node.dataset.dir = directionOf(value);
+  }
+
+  function renderSetupHud() {
+    if (!el.setupBanner && !el.setupBadge && !el.setupCardES) return;
+    const cache = readCache();
+    const board = evaluateSetupBoard({
+      cacheEntries: cache && cache.entries ? cache.entries : [],
+      liveSeries,
+      lastArb,
+      lastDD,
+      velaData,
+      eventDay: eventsDay,
+    });
+    if (el.setupBadge) {
+      el.setupBadge.textContent = board.badge;
+      el.setupBadge.dataset.tone = board.banner.tone || 'none';
+    }
+    if (el.setupBanner) el.setupBanner.dataset.tone = board.banner.tone || 'none';
+    if (el.setupVerdict) el.setupVerdict.textContent = board.banner.verdict;
+    if (el.setupSize) el.setupSize.textContent = board.banner.size;
+    if (el.setupNote) {
+      el.setupNote.textContent = board.banner.note || (board.hasPull ? '' : 'Pull levels needed');
+    }
+    if (el.eventsToggle) {
+      el.eventsToggle.setAttribute('aria-pressed', eventsDay ? 'true' : 'false');
+      el.eventsToggle.classList.toggle('on', eventsDay);
+    }
+    if (el.setupDD) {
+      const dd = board.matrix.dd;
+      const valid = dd !== null && Number.isFinite(Number(dd));
+      el.setupDD.textContent = `DD ratio (shared SP): ${valid ? Number(dd).toFixed(2) : '—'}`;
+      el.setupDD.dataset.dir = valid ? (Number(dd) > 0.5 ? 'up' : 'down') : 'flat';
+    }
+    const rows = board.matrix.rows || [];
+    const sp = rows.find((r) => r.key === 'SP') || {};
+    const nq = rows.find((r) => r.key === 'NQ') || {};
+    renderMatrixCell(el.mSPres, sp.res);
+    renderMatrixCell(el.mSPmres, sp.mres);
+    renderMatrixCell(el.mSPwres, sp.wres);
+    renderMatrixCell(el.mSParb, sp.arb);
+    if (el.mSPprice) el.mSPprice.textContent = fmtHudPrice(sp.price);
+    renderMatrixCell(el.mNQres, nq.res);
+    renderMatrixCell(el.mNQmres, nq.mres);
+    renderMatrixCell(el.mNQwres, nq.wres);
+    renderMatrixCell(el.mNQarb, nq.arb);
+    if (el.mNQprice) el.mNQprice.textContent = fmtHudPrice(nq.price);
+    renderSetupCard(el.setupCardES, board.es);
+    renderSetupCard(el.setupCardNQ, board.nq);
+  }
+
+  function initSetupUi() {
+    if (el.eventsToggle) {
+      el.eventsToggle.addEventListener('click', () => {
+        eventsDay = !eventsDay;
+        set(K.eventDay, eventsDay ? '1' : '0');
+        renderLive();
+      });
+    }
+    renderSetupHud();
   }
 
   function initLiveUi() {
@@ -1699,7 +2756,10 @@ function initUi() {
     el.liveCard.classList.toggle('hidden', activeTab !== 'live');
     if (activeTab === 'live') {
       renderLive();
-      if (velaLiveVisible()) pollVela();
+      if (velaLiveVisible()) {
+        pollVela();
+        if (!velaConfig().key) ensureVelaRelay();
+      }
     } else {
       setPullLabel();
     }
@@ -1708,6 +2768,8 @@ function initUi() {
   const showLogin = (msg = '') => {
     stopLive();
     stopVelaPolling();
+    velaSession += 1;
+    velaPairInFlight = false;
     el.tabs?.classList.add('hidden');
     el.liveCard?.classList.add('hidden');
     el.appCard.classList.add('hidden');
@@ -1728,10 +2790,12 @@ function initUi() {
     setStatus('Ready', 'ready');
     liveAuthFailed = false;
     liveRetry = 0;
+    velaSession += 1;
     startVelaPolling();
     renderTab();
     connectLive();
     syncFromCache();
+    ensureVelaRelay({ force: true });
   };
 
   const setStatus = (text, state = 'idle') => {
@@ -1819,6 +2883,7 @@ function initUi() {
       el.warn.textContent = `Zones only ${res.stats.zones}/${res.stats.etfs}: see the pull log for which ETFs are missing.`;
       el.warn.classList.remove('hidden');
     }
+    renderSetupHud();
   }
 
   function setPullLabel() {
@@ -1860,6 +2925,7 @@ function initUi() {
       el.warn.classList.add('hidden');
       el.cacheNote.textContent = '';
     }
+    renderSetupHud();
     setPullLabel();
     autoPullIfDue();
   }
@@ -1938,6 +3004,8 @@ function initUi() {
     autoAttempted = '';
     stopLive();
     stopVelaPolling();
+    velaSession += 1;
+    velaPairInFlight = false;
     liveAuthFailed = false;
     liveSeries = { NQ: [], SP: [], RU: [] };
     lastArb = { NQ: null, SP: null, RU: null };
@@ -1953,6 +3021,7 @@ function initUi() {
     velaData = null;
     velaErr = '';
     velaState = 'disconnected';
+    velaPairRetryAt = 0;
     if (el.velaKey) el.velaKey.value = '';
     if (liveSaveT) clearTimeout(liveSaveT);
     liveSaveT = null;
@@ -2017,6 +3086,7 @@ function initUi() {
   restoreLive();
   initTimeZone();
   initLiveUi();
+  initSetupUi();
   if (overlayMode && window.VarisBridge && typeof window.VarisBridge.resize === 'function') {
     const sendOverlayHeight = () => {
       const m = document.querySelector('main');
@@ -2058,6 +3128,7 @@ function initUi() {
       if (activeTab === 'live' && !el.liveCard.classList.contains('hidden')) {
         renderLive();
         pollVela();
+        if (!velaConfig().key) ensureVelaRelay();
       }
     }
   });

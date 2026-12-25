@@ -2,13 +2,15 @@
 // Runs unchanged in Node 18+ and Cloudflare Workers (Web Fetch API).
 //
 // Security: RELAY_KEY, VELA_SESSION_COOKIE and VELA_DATA_TOKEN are read from
-// env only. They are never logged, returned, or embedded in error messages.
+// env only. They are never logged or embedded in error messages; RELAY_KEY is
+// returned only to a verified owner browser from POST /pair.
 
 export const VERSION = 1;
 
 export const DEFAULT_DATA_BASE = 'https://eu-west-3.01.data.prod.api.luxalgo.com';
 export const DEFAULT_SYMBOLS = 'ES,NQ,MES,MNQ';
 export const DEFAULT_ALLOW_ORIGIN = '*';
+export const DEFAULT_ROCKET_API_BASE = 'https://api.rocketscooter.com/platform/api/v1';
 
 const TOKEN_URL = 'https://vela.luxalgo.com/api/account/token';
 const VELA_ORIGIN = 'https://vela.luxalgo.com';
@@ -16,6 +18,7 @@ const BROWSER_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/
 
 const DATA_TIMEOUT_MS = 7000;
 const TOKEN_TIMEOUT_MS = 8000;
+const ROCKET_TIMEOUT_MS = 8000;
 const TOKEN_REFRESH_SKEW_MS = 60_000;
 const TOKEN_FALLBACK_TTL_MS = 8 * 60_000;
 const RETRY_DELAY_MS = 200;
@@ -49,7 +52,7 @@ function corsHeaders(env) {
   const headers = {
     'Access-Control-Allow-Origin': origin,
     'Access-Control-Allow-Headers': 'authorization, content-type',
-    'Access-Control-Allow-Methods': 'GET, OPTIONS',
+    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
     'Access-Control-Max-Age': '86400',
   };
   if (origin !== '*') headers.Vary = 'Origin';
@@ -327,6 +330,113 @@ async function fetchQuote(symbol, ctx) {
   };
 }
 
+function parseOwnerEmails(raw) {
+  return String(raw || '')
+    .split(',')
+    .map((value) => value.trim().toLowerCase())
+    .filter(Boolean);
+}
+
+function etDateYmd(nowMs) {
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit',
+    }).formatToParts(new Date(nowMs));
+    const get = (type) => (parts.find((p) => p.type === type) || {}).value || '';
+    return `${get('year')}-${get('month')}-${get('day')}`;
+  } catch {
+    return new Date(nowMs).toISOString().slice(0, 10);
+  }
+}
+
+function decodeJwtPayload(token) {
+  if (typeof token !== 'string') return null;
+  const parts = token.trim().split('.');
+  if (parts.length !== 3 || !parts[0] || !parts[1] || !parts[2]) return null;
+  try {
+    const normalized = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const padded = normalized + '='.repeat((4 - (normalized.length % 4)) % 4);
+    const binary = atob(padded);
+    let text = binary;
+    if (typeof TextDecoder !== 'undefined') {
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+      text = new TextDecoder().decode(bytes);
+    }
+    const payload = JSON.parse(text);
+    return payload && typeof payload === 'object' && !Array.isArray(payload) ? payload : null;
+  } catch {
+    return null;
+  }
+}
+
+async function verifyRocketLogin(token, ctx) {
+  const payload = decodeJwtPayload(token);
+  if (!payload) {
+    throw new RelayError('Rocket login is not authorized for this relay', 401, 'auth');
+  }
+  const email = typeof payload.email === 'string' ? payload.email.trim() : '';
+  const exp = Number(payload.exp);
+  const nowSec = Math.floor(ctx.now() / 1000);
+  if (!email || !Number.isFinite(exp) || exp <= nowSec || !ctx.ownerEmails.includes(email.toLowerCase())) {
+    throw new RelayError('Rocket login is not authorized for this relay', 401, 'auth');
+  }
+  const date = etDateYmd(ctx.now());
+  const url = `${ctx.rocketApiBase}/ddbands/${date}?tickerList=NQ`;
+  let res;
+  try {
+    res = await fetchJson(url, {
+      method: 'GET',
+      headers: {
+        Accept: 'application/json',
+        'User-Agent': BROWSER_UA,
+        Authorization: `Bearer ${token}`,
+      },
+    }, ROCKET_TIMEOUT_MS, ctx, 'Rocket login verification');
+  } catch {
+    throw new RelayError('Rocket login could not be verified', 502, 'verification');
+  }
+  if (res.status === 401 || res.status === 403) {
+    throw new RelayError('Rocket login is not authorized for this relay', 401, 'auth');
+  }
+  if (res.status !== 200) {
+    throw new RelayError('Rocket login could not be verified', 502, 'verification');
+  }
+  return email;
+}
+
+async function pairResponse(request, ctx, cors) {
+  if (!ctx.relayKey || !ctx.ownerEmails.length) {
+    return jsonResponse({ ok: false, error: 'Relay pairing is not configured' }, 503, cors);
+  }
+  let body = null;
+  try {
+    body = await request.json();
+  } catch {
+    return jsonResponse({ ok: false, error: 'Invalid request body' }, 400, cors);
+  }
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return jsonResponse({ ok: false, error: 'Invalid request body' }, 400, cors);
+  }
+  const raw = typeof body.token === 'string'
+    ? body.token
+    : typeof body.rocketToken === 'string'
+      ? body.rocketToken
+      : '';
+  if (!raw.trim()) {
+    return jsonResponse({ ok: false, error: 'Rocket login is not authorized for this relay' }, 401, cors);
+  }
+  try {
+    const owner = await verifyRocketLogin(raw, ctx);
+    return jsonResponse({ ok: true, relayKey: ctx.relayKey, owner }, 200, cors);
+  } catch (err) {
+    if (err instanceof RelayError) {
+      return jsonResponse({ ok: false, error: err.message }, err.status, cors);
+    }
+    return jsonResponse({ ok: false, error: 'Rocket login could not be verified' }, 502, cors);
+  }
+}
+
 export function createRelay(env = {}, deps = {}) {
   const config = env || {};
   const fetchImpl = deps.fetch || ((...args) => globalThis.fetch(...args));
@@ -342,6 +452,8 @@ export function createRelay(env = {}, deps = {}) {
     dataToken: String(config.VELA_DATA_TOKEN || '').trim(),
     dataTokenExpires: parseOptionalExpiry(config.VELA_DATA_TOKEN_EXPIRES),
     dataBase: String(config.VELA_DATA_BASE || DEFAULT_DATA_BASE).trim().replace(/\/+$/, '') || DEFAULT_DATA_BASE,
+    ownerEmails: parseOwnerEmails(config.OWNER_EMAIL),
+    rocketApiBase: String(config.ROCKET_API_BASE || DEFAULT_ROCKET_API_BASE).trim().replace(/\/+$/, '') || DEFAULT_ROCKET_API_BASE,
   };
 
   async function stateResponse(url, cors) {
@@ -409,6 +521,13 @@ export function createRelay(env = {}, deps = {}) {
 
     if (method === 'GET' && pathname === '/health') {
       return jsonResponse({ ok: true, version: VERSION }, 200, cors);
+    }
+
+    if (pathname === '/pair') {
+      if (method !== 'POST') {
+        return jsonResponse({ ok: false, error: 'Method not allowed' }, 405, { ...cors, Allow: 'POST, OPTIONS' });
+      }
+      return pairResponse(request, ctx, cors);
     }
 
     if (pathname === '/state') {

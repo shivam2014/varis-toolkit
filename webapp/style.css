@@ -164,9 +164,9 @@ textarea#block {
 .seg button.on { background: #223052; color: #e8eaf0; border-color: #3b6fb8; }
 
 .live-vals { display: flex; flex-wrap: wrap; gap: 10px; margin: 14px 0 4px; font-weight: 600; font-size: 15px; }
-.live-vals .hg { color: #7fb2ff; }
+.live-vals .hg { color: #d8dfe7; }
 .live-vals .mhp { color: #f0a020; }
-.live-vals .hp { color: #b8c0cc; }
+.live-vals .hp { color: #7fb2ff; }
 .live-vals .dd { color: #9ccc65; }
 .live-vals .arb { color: #5eead4; }
 
@@ -219,6 +219,79 @@ textarea#block {
 }
 .vela-relay input:focus { border-color: var(--accent); }
 .vela-relay button { padding: 7px 10px; font-size: 12px; }
+
+.setup-badge {
+  display: none; align-items: center; justify-content: center;
+  margin-top: 5px; padding: 5px 8px; border-radius: 8px;
+  border: 1px solid var(--line); background: var(--panel2);
+  color: var(--text); font-size: 12px; font-weight: 700; letter-spacing: .03em;
+  text-align: center; font-variant-numeric: tabular-nums;
+}
+.setup-badge[data-tone="long"] { border-color: #2c5135; color: #8fd18f; }
+.setup-badge[data-tone="short"] { border-color: #5a2c28; color: #ef9a9a; }
+.setup-badge[data-tone="mixed"], .setup-badge[data-tone="event"] { border-color: #5a4724; color: #f0c974; }
+
+.setup-banner {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  margin-top: 10px; padding: 9px 10px; border-radius: 10px;
+  background: var(--panel2); border: 1px solid var(--line);
+}
+.setup-banner[data-tone="long"] { border-color: #2c5135; }
+.setup-banner[data-tone="short"] { border-color: #5a2c28; }
+.setup-banner[data-tone="mixed"], .setup-banner[data-tone="event"] { border-color: #5a4724; }
+.setup-verdict { flex: 1 1 200px; font-size: 14px; font-weight: 700; color: var(--text); }
+.setup-banner[data-tone="long"] .setup-verdict { color: #8fd18f; }
+.setup-banner[data-tone="short"] .setup-verdict { color: #ef9a9a; }
+.setup-banner[data-tone="mixed"] .setup-verdict,
+.setup-banner[data-tone="event"] .setup-verdict { color: #f0c974; }
+.setup-banner-meta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.setup-size, .setup-pill {
+  font-size: 11px; font-weight: 700; padding: 3px 7px; border-radius: 999px;
+  border: 1px solid var(--line); color: var(--dim); white-space: nowrap;
+}
+.setup-banner[data-tone="long"] .setup-size { color: #8fd18f; border-color: #2c5135; }
+.setup-banner[data-tone="short"] .setup-size { color: #ef9a9a; border-color: #5a2c28; }
+.setup-events { padding: 5px 8px; font-size: 11px; border-radius: 8px; }
+.setup-events.on { background: #3a2f16; border-color: #5a4724; color: #f0c974; }
+.setup-banner-note { flex: 1 1 100%; font-size: 11px; color: var(--dim); min-height: 0; }
+.setup-banner-note:empty { display: none; }
+
+.setup-matrix-wrap { margin-top: 10px; }
+.setup-matrix-head {
+  display: flex; justify-content: space-between; align-items: baseline; gap: 8px;
+  font-size: 12px; font-weight: 600; color: var(--dim); margin-bottom: 4px;
+}
+.setup-dd { font-variant-numeric: tabular-nums; font-weight: 600; }
+.setup-dd[data-dir="up"] { color: #8fd18f; }
+.setup-dd[data-dir="down"] { color: #ef9a9a; }
+.setup-matrix { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
+.setup-matrix th, .setup-matrix td { text-align: right; padding: 5px 4px; border-top: 1px solid var(--line); }
+.setup-matrix th:first-child, .setup-matrix td:first-child { text-align: left; }
+.setup-matrix thead th { color: var(--dim); font-weight: 600; border-top: 0; font-size: 11px; }
+.setup-matrix tbody th { color: var(--text); font-weight: 600; white-space: nowrap; }
+.setup-matrix td[data-dir="up"] { color: #8fd18f; }
+.setup-matrix td[data-dir="down"] { color: #ef9a9a; }
+.setup-matrix td[data-dir="flat"] { color: var(--dim); }
+.setup-monthly { margin: 5px 0 0; font-size: 11px; }
+
+.setup-cards {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 8px; margin-top: 10px;
+}
+.setup-card {
+  background: #0d1219; border: 1px solid var(--line); border-radius: 10px;
+  padding: 9px 10px; min-width: 0; font-size: 12px; color: var(--dim);
+}
+.setup-card[data-tone="long"] { border-color: #2c5135; }
+.setup-card[data-tone="short"] { border-color: #5a2c28; }
+.setup-card-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 4px; }
+.setup-root { font-size: 11px; font-weight: 700; letter-spacing: .05em; color: var(--dim); }
+.setup-card .setup-name { font-size: 14px; font-weight: 700; color: var(--text); line-height: 1.25; }
+.setup-card[data-tone="long"] .setup-name { color: #8fd18f; }
+.setup-card[data-tone="short"] .setup-name { color: #ef9a9a; }
+.setup-odds { font-size: 11px; color: var(--text); margin-top: 3px; }
+.setup-meta, .setup-level, .setup-stop { font-size: 11px; margin-top: 2px; font-variant-numeric: tabular-nums; }
+.setup-note { font-size: 11px; color: var(--dim); margin-top: 4px; line-height: 1.35; }
 .err { color: #ef9a9a; font-size: 12px; margin-top: 8px; min-height: 0; }
 
 /* Compact mode for the Android overlay WebView. */
@@ -236,6 +309,11 @@ html.overlay .live-vals { font-size: 13px; gap: 8px; margin: 8px 0 2px; }
 html.overlay .vela-live { font-size: 11px; gap: 6px; margin: 6px 0 0; }
 html.overlay .vela-relay input { padding: 6px 8px; font-size: 11px; }
 html.overlay .vela-relay button { padding: 6px 8px; font-size: 11px; }
+html.overlay .setup-banner { padding: 7px 8px; margin-top: 6px; }
+html.overlay .setup-verdict { font-size: 12px; flex-basis: 160px; }
+html.overlay .setup-matrix { font-size: 11px; }
+html.overlay .setup-cards { gap: 6px; margin-top: 6px; }
+html.overlay .setup-card { padding: 7px 8px; }
 html.overlay #liveSub { display: none; }
 html.overlay #liveCanvas { height: 170px; margin-top: 6px; }
 html.overlay .live-foot { margin-top: 6px; }
@@ -257,6 +335,9 @@ html.overlay.compact #liveCanvas,
 html.overlay.compact .live-foot,
 html.overlay.compact .tz-row,
 html.overlay.compact .vela-relay,
+html.overlay.compact .setup-banner,
+html.overlay.compact .setup-matrix-wrap,
+html.overlay.compact .setup-cards,
 html.overlay.compact #liveErr,
 html.overlay.compact #logWrap,
 html.overlay.compact .hint { display: none !important; }
@@ -268,4 +349,8 @@ html.overlay.compact .live-vals { margin: 6px 0 0; font-size: 12.5px; gap: 7px; 
 html.overlay.compact .live-vals .arb { margin-left: 0; }
 html.overlay.compact .vela-live { margin: 4px 0 0; font-size: 11px; gap: 5px; }
 html.overlay.compact .vela-live .vela-age { margin-left: 0; }
+html.overlay.compact .setup-badge {
+  display: flex !important; margin-top: 4px; padding: 4px 6px;
+  font-size: 10px; border-radius: 7px;
+}
 html.overlay.compact .seg button { padding: 4px 8px; }

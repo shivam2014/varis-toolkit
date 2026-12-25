@@ -25,6 +25,26 @@ import {
   relayAgeText,
   relayQuoteText,
   isRelayStale,
+  DEFAULT_RELAY_URL,
+  relayPairPayload,
+  relayPairUrl,
+  parsePairResponse,
+  entryLevels,
+  parseZoneString,
+  zoneScaleFactor,
+  analyzeZones,
+  rsSnapshot,
+  velaPrices,
+  setupConfluence,
+  marketBanner,
+  evaluateSymbolSetup,
+  evaluateSetupBoard,
+  confluenceMatrix,
+  compactSetupBadge,
+  directionOf,
+  signedDisplay,
+  valueWithArrow,
+  ARB_MULT,
 } from '../app.js';
 
 test('expectedSessionDate follows the 17:35 ET cutoff and skips weekends', () => {
@@ -193,6 +213,394 @@ test('slotLabel names the phases', () => {
   assert.equal(slotLabel('globex'), 'pre-open 17:35 ET');
   assert.equal(slotLabel('open30'), '09:30 ET');
   assert.equal(slotLabel('open35'), '09:35 ET');
+});
+
+test('relay pair helpers build payloads and parse owner-gated responses', () => {
+  assert.equal(DEFAULT_RELAY_URL, 'https://vr.bankpipe.workers.dev');
+  assert.equal(relayPairUrl(DEFAULT_RELAY_URL), 'https://vr.bankpipe.workers.dev/pair');
+  assert.equal(relayPairUrl(''), '');
+  assert.deepEqual(relayPairPayload(' rocket-jwt '), { token: 'rocket-jwt' });
+  assert.equal(relayPairPayload(''), null);
+
+  const ok = parsePairResponse(200, { ok: true, relayKey: 'test-relay-key', owner: 'owner@example.com' });
+  assert.deepEqual(ok, {
+    ok: true,
+    relayKey: 'test-relay-key',
+    owner: 'owner@example.com',
+    unauthorized: false,
+    error: '',
+  });
+  for (const code of [401, 403]) {
+    const denied = parsePairResponse(code, { ok: false, error: 'no' });
+    assert.equal(denied.ok, false);
+    assert.equal(denied.unauthorized, true);
+    assert.equal(denied.relayKey, '');
+    assert.equal(denied.error, 'Vela relay: not authorized for this login');
+  }
+  assert.equal(parsePairResponse(503, {}).error, 'Vela relay: not configured');
+  const malformed = parsePairResponse(200, { ok: true, relayKey: '' });
+  assert.equal(malformed.ok, false);
+  assert.equal(malformed.relayKey, '');
+  assert.equal(malformed.error, 'Vela relay: pairing unavailable');
+});
+
+function makeEntry(root, overrides = {}) {
+  const o = {
+    ri: 100, ddU: 6200, ddL: 5600, hp: 5800, mhp: 6000,
+    etfHp: 580, etfMhp: 600, etfPrevClose: 580, etfOpen: 0, zones: '',
+    ...overrides,
+  };
+  const f = new Array(18).fill(0);
+  f[0] = o.ri; f[1] = o.ddU; f[2] = o.ddL; f[5] = o.hp; f[6] = o.mhp;
+  f[13] = o.etfHp; f[14] = o.etfMhp; f[15] = o.etfPrevClose; f[16] = o.etfOpen;
+  f[17] = o.zones;
+  return { root, month: 'H27', fields: f, map: '' };
+}
+
+function makeLevels(overrides = {}) {
+  return entryLevels(makeEntry('ES', overrides));
+}
+
+function runSetup(price, levelOverrides = {}, ctx = {}) {
+  return evaluateSymbolSetup({
+    root: ctx.root || 'ES',
+    price,
+    levels: makeLevels(levelOverrides),
+    rs: { arb: 50, res: 1, mres: 1, wres: 1, ...(ctx.rs || {}) },
+    dd: ctx.dd === undefined ? 0.7 : ctx.dd,
+    barRange: ctx.barRange || 0,
+    eventDay: !!ctx.eventDay,
+  });
+}
+
+test('entry levels and ETF zone scaling derive futures pivots and pockets', () => {
+  const lv = makeLevels({ zones: 'BULL:300-310|BEAR:320-330' });
+  assert.equal(lv.ri, 100);
+  assert.equal(lv.mhp, 6000);
+  assert.equal(lv.hp, 5800);
+  assert.equal(lv.etfMhp, 600);
+  assert.equal(lv.etfPrevClose, 580);
+  assert.equal(lv.zones, 'BULL:300-310|BEAR:320-330');
+  assert.equal(parseZoneString('BULL:300-310|BEAR:320-330|junk').length, 2);
+  assert.ok(Math.abs(zoneScaleFactor(lv) - 10) < 1e-9);
+
+  const ip = analyzeZones(lv.zones, lv, 3005);
+  assert.deepEqual(ip.bull, [{ kind: 'BULL', lo: 3000, hi: 3100 }]);
+  assert.deepEqual(ip.bear, [{ kind: 'BEAR', lo: 3200, hi: 3300 }]);
+  assert.equal(ip.bzb.value, 3000);
+  assert.equal(ip.brzt.value, 3300);
+  assert.equal(ip.pocket, 'IP');
+  assert.equal(ip.sandwich, false);
+
+  const hpFallback = makeLevels({ mhp: 0, etfMhp: 0, hp: 5800, etfHp: 580, etfPrevClose: 1 });
+  assert.ok(Math.abs(zoneScaleFactor(hpFallback) - 10) < 1e-9);
+  const closeFallback = makeLevels({ mhp: 0, hp: 0, etfMhp: 0, etfHp: 0, etfPrevClose: 500, ddU: 1100, ddL: 900 });
+  assert.ok(Math.abs(zoneScaleFactor(closeFallback) - 2) < 1e-9);
+
+  const lp = analyzeZones('BEAR:100-110|BULL:120-130', makeLevels({ mhp: 200, etfMhp: 200 }), 1205);
+  assert.equal(lp.pocket, 'LP');
+  const sandwich = analyzeZones(
+    'BULL:100-110|BEAR:120-130|BULL:140-150',
+    makeLevels({ mhp: 200, etfMhp: 200 }),
+    105,
+  );
+  assert.equal(sandwich.sandwich, true);
+  assert.equal(sandwich.bzb.value, 100);
+  assert.equal(sandwich.nextBullPivot, 140);
+});
+
+test('confluence matrix uses SP/NQ RS values, shared SP DD, scaled ARB, and Vela prices', () => {
+  const liveSeries = {
+    SP: [{ t: 1, HG: 10, MHP: -5, HP: 2 }, { t: 2, HG: 12, MHP: -2, HP: 4 }],
+    NQ: [{ t: 2, HG: -3, MHP: 6, HP: -1 }],
+    RU: [],
+  };
+  const lastArb = { SP: 0.01, NQ: -0.002 };
+  const lastDD = { SP: 0.62 };
+  const velaData = {
+    symbols: {
+      ES: { price: 6000.5, lastBar: { h: 6002, l: 5999 } },
+      NQ: { price: 28246.5, lastBar: { h: 28250, l: 28240 } },
+    },
+  };
+  const snap = rsSnapshot(liveSeries, lastArb, lastDD);
+  assert.equal(snap.dd, 0.62);
+  assert.equal(snap.SP.res, 12);
+  assert.equal(snap.SP.mres, -2);
+  assert.equal(snap.SP.wres, 4);
+  assert.equal(snap.SP.arb, 0.01 * ARB_MULT.SP);
+  assert.equal(snap.NQ.arb, -0.002 * ARB_MULT.NQ);
+  assert.equal(snap.NQ.res, -3);
+
+  const prices = velaPrices(velaData);
+  assert.equal(prices.ES, 6000.5);
+  assert.equal(prices.NQ, 28246.5);
+  assert.equal(prices.ranges.ES, 3);
+  assert.equal(prices.ranges.NQ, 10);
+  assert.equal(velaPrices({ symbols: { ES: { error: 'x' } } }).ES, null);
+
+  const matrix = confluenceMatrix({ liveSeries, lastArb, lastDD, velaData });
+  assert.equal(matrix.dd, 0.62);
+  const sp = matrix.rows.find((r) => r.key === 'SP');
+  const nq = matrix.rows.find((r) => r.key === 'NQ');
+  assert.equal(sp.price, 6000.5);
+  assert.equal(sp.res, 12);
+  assert.equal(sp.arb, 0.01 * ARB_MULT.SP);
+  assert.equal(nq.price, 28246.5);
+  assert.equal(nq.mres, 6);
+  assert.equal(nq.res, -3);
+
+  assert.equal(directionOf(12), 'up');
+  assert.equal(directionOf(-2), 'down');
+  assert.equal(directionOf(0), 'flat');
+  assert.equal(directionOf(null), 'flat');
+  assert.equal(signedDisplay(12.5), '+12.50');
+  assert.equal(signedDisplay(-2), '-2.00');
+  assert.equal(signedDisplay(null), '—');
+  assert.equal(valueWithArrow(12.5), '▲ +12.50');
+  assert.equal(valueWithArrow(-2), '▼ -2.00');
+  assert.equal(valueWithArrow(null), '—');
+});
+
+test('market banner verdict covers long, short, mixed, event day, and missing pull levels', () => {
+  const lv = makeLevels({ mhp: 6000 });
+  const rsSp = { res: 5, mres: 2, wres: 1 };
+  const rsNq = { res: 4, mres: 3, wres: 1 };
+  const long = marketBanner({ dd: 0.7, priceEs: 6005, levelsEs: lv, rsSp, rsNq, hasPull: true });
+  assert.equal(long.verdict, 'Long bias · 5/5 confluence');
+  assert.equal(long.size, 'Big');
+  assert.equal(long.tone, 'long');
+
+  const four = marketBanner({
+    dd: 0.7, priceEs: 6005, levelsEs: lv, rsSp,
+    rsNq: { res: -1, mres: 3, wres: 1 }, hasPull: true,
+  });
+  assert.equal(four.verdict, 'Long bias · 4/5 confluence');
+  assert.equal(four.size, 'Medium');
+
+  const mixed = marketBanner({
+    dd: 0.7, priceEs: 6005, levelsEs: lv,
+    rsSp: { res: 1, mres: -1, wres: 1 },
+    rsNq: { res: 1, mres: -1, wres: 1 }, hasPull: true,
+  });
+  assert.equal(mixed.verdict, 'Mixed · wait for level');
+
+  const shortOnly = marketBanner({
+    dd: 0.3, priceEs: 6005, levelsEs: lv,
+    rsSp: { res: 1, mres: 1, wres: 1 },
+    rsNq: { res: 1, mres: -1, wres: 1 }, hasPull: true,
+  });
+  assert.equal(shortOnly.verdict, 'Short only with full confluence');
+
+  const shortFull = marketBanner({
+    dd: 0.3, priceEs: 5995, levelsEs: lv,
+    rsSp: { res: -1, mres: -2, wres: -1 },
+    rsNq: { res: -1, mres: -3, wres: -1 }, hasPull: true,
+  });
+  assert.equal(shortFull.verdict, 'Short bias · 5/5 confluence');
+
+  const none = marketBanner({ dd: null, priceEs: null, levelsEs: null, rsSp: null, rsNq: null, hasPull: false });
+  assert.equal(none.verdict, 'No data / pull levels needed');
+
+  const event = marketBanner({ dd: 0.7, priceEs: 6005, levelsEs: lv, rsSp, rsNq, eventDay: true, hasPull: true });
+  assert.equal(event.verdict, 'Event day · stand aside or tiny size');
+  assert.equal(event.size, 'Small / Sit out');
+  assert.equal(event.tone, 'event');
+
+  const noPull = marketBanner({ dd: 0.7, priceEs: null, levelsEs: null, rsSp, rsNq, hasPull: false });
+  assert.equal(noPull.verdict, 'Long bias · 4/5 confluence');
+  assert.equal(noPull.note, 'Pull levels needed');
+});
+
+test('MHP bounce, break watch, HP bounce, and DD band setups classify with stop/target guidance', () => {
+  const bounce = runSetup(6005, {}, { barRange: 20, rs: { arb: 50 } });
+  assert.equal(bounce.name, 'MHP Bounce · Long');
+  assert.equal(bounce.direction, 'long');
+  assert.equal(bounce.size, 'Big');
+  assert.equal(bounce.entry.name, 'MHP');
+  assert.equal(bounce.entry.price, 6000);
+  assert.equal(bounce.entry.distance, 5);
+  assert.equal(bounce.stop.distance, 100);
+  assert.equal(bounce.stop.value, 5900);
+  assert.equal(bounce.target.value, 6200);
+  assert.equal(bounce.confluence.score, 5);
+  assert.equal(compactSetupBadge(bounce), 'MHP BOUNCE · LONG · BIG');
+
+  const smaller = runSetup(6005, {}, { dd: 0.3 });
+  assert.equal(smaller.name, 'MHP Bounce · Long');
+  assert.equal(smaller.size, 'Small');
+
+  const stopByArb = runSetup(6005, {}, { barRange: 20, rs: { arb: 250 } });
+  assert.equal(stopByArb.stop.distance, 250);
+  assert.equal(stopByArb.stop.value, 5750);
+
+  const shortBounce = runSetup(5995, { hp: 6100 }, { dd: 0.3, rs: { mres: -2, wres: -1 } });
+  assert.equal(shortBounce.name, 'MHP Bounce · Short');
+  assert.equal(shortBounce.direction, 'short');
+  assert.equal(shortBounce.size, 'Medium');
+  assert.equal(shortBounce.stop.value, 6100);
+  assert.equal(shortBounce.target.value, 5600);
+  assert.equal(compactSetupBadge(shortBounce), 'MHP BOUNCE · SHORT · MEDIUM');
+
+  const shortWatch = runSetup(5995, { hp: 6100 }, { dd: 0.3, rs: { mres: -2, wres: 1 } });
+  assert.equal(shortWatch.name, 'MHP Break watch');
+  assert.equal(shortWatch.direction, 'none');
+  assert.equal(compactSetupBadge(shortWatch), 'MHP BREAK · WATCH');
+
+  const breakUp = runSetup(6005, {}, { dd: 0.7, rs: { mres: -1, wres: 1 } });
+  assert.equal(breakUp.name, 'MHP Break watch');
+  assert.match(breakUp.stat, /Break above ~9% rare/);
+
+  const hpBounce = runSetup(5805, {}, { dd: 0.7, rs: { mres: -1, wres: 2 } });
+  assert.equal(hpBounce.name, 'HP Bounce · Long');
+  assert.equal(hpBounce.size, 'Big');
+  assert.match(hpBounce.stat, /82\.5%/);
+  assert.equal(compactSetupBadge(hpBounce), 'HP BOUNCE · LONG · BIG');
+
+  const hpBreak = runSetup(5795, {}, { dd: 0.3, rs: { mres: -1, wres: -1 } });
+  assert.equal(hpBreak.name, 'HP Break watch');
+  assert.notEqual(hpBreak.direction, 'short');
+  assert.equal(compactSetupBadge(hpBreak), 'HP BREAK · WATCH');
+
+  const lower = runSetup(5605, {}, { dd: 0.7 });
+  assert.equal(lower.name, 'Lower DD Band · Long');
+  assert.equal(lower.size, 'Big');
+  assert.equal(lower.target.value, 5800);
+  const lowerWeak = runSetup(5605, {}, { dd: 0.3, rs: { mres: -1, wres: -1 } });
+  assert.equal(lowerWeak.name, 'Lower DD Band · Long');
+  assert.equal(lowerWeak.size, 'Small');
+  assert.match(lowerWeak.note, /all-three-bearish/);
+
+  const scalp = runSetup(6205, {}, { dd: 0.7 });
+  assert.equal(scalp.name, 'Upper DD Band · Scalp only');
+  assert.equal(scalp.direction, 'none');
+  assert.match(scalp.note, /do not hold/);
+
+  const upperShort = runSetup(6205, { mhp: 6300, hp: 6250 }, { dd: 0.3, rs: { mres: -1, wres: -1 } });
+  assert.equal(upperShort.name, 'Upper DD Band · Short');
+  assert.equal(upperShort.direction, 'short');
+  assert.equal(upperShort.size, 'Medium');
+});
+
+test('zone setups classify BZB, sandwich, BrZT, proximity, missing data, and event day', () => {
+  const bzb = runSetup(5905, { zones: 'BULL:590-592|BEAR:580-582' }, { dd: 0.7 });
+  assert.equal(bzb.name, 'LP Long · BZB');
+  assert.equal(bzb.direction, 'long');
+  assert.equal(bzb.size, 'Big');
+  assert.match(bzb.note, /Liquidity pocket/);
+  assert.equal(compactSetupBadge(bzb), 'LP LONG · BZB · BIG');
+
+  const sandwich = runSetup(6005, {
+    mhp: 6500, hp: 6400, ddU: 6600, ddL: 5700, etfMhp: 650,
+    zones: 'BULL:580-582|BEAR:590-592|BULL:600-602',
+  }, { dd: 0.7 });
+  assert.equal(sandwich.name, 'Sandwich · LP Long (BZB)');
+  assert.match(sandwich.note, /bear zone between two bull zones/i);
+  assert.equal(sandwich.size, 'Big');
+
+  const bearLong = runSetup(5918, {
+    mhp: 6500, hp: 6400, ddU: 6600, ddL: 5700, etfMhp: 650,
+    zones: 'BULL:570-572|BEAR:590-592',
+  }, { dd: 0.7 });
+  assert.equal(bearLong.name, 'BrZT Long · Liquidity pocket');
+  assert.equal(bearLong.direction, 'long');
+  assert.match(bearLong.note, /do not short/i);
+
+  const bearShort = runSetup(5918, {
+    mhp: 6500, hp: 6400, ddU: 6600, ddL: 5700, etfMhp: 650,
+    zones: 'BULL:570-572|BEAR:590-592',
+  }, { dd: 0.3, rs: { mres: -1, wres: -1 } });
+  assert.equal(bearShort.name, 'BrZT Short');
+  assert.equal(bearShort.direction, 'short');
+  assert.equal(compactSetupBadge(bearShort), 'BRZT · SHORT · MEDIUM');
+
+  const bearAside = runSetup(5918, {
+    mhp: 6500, hp: 6400, ddU: 6600, ddL: 5700, etfMhp: 650,
+    zones: 'BULL:570-572|BEAR:590-592',
+  }, { dd: 0.3, rs: { mres: -1, wres: 1 } });
+  assert.equal(bearAside.name, 'BrZT · Stand aside');
+  assert.equal(bearAside.direction, 'none');
+  assert.equal(compactSetupBadge(bearAside), 'STAND ASIDE');
+
+  const far = runSetup(6015.1, {}, {});
+  assert.equal(far.name, 'No setup at price');
+  assert.equal(far.active, false);
+  assert.equal(compactSetupBadge(far), 'STAND ASIDE');
+  const edge = runSetup(6015, {}, {});
+  assert.equal(edge.name, 'MHP Bounce · Long');
+  const smallRi = runSetup(6000.6, { ri: 1 }, {});
+  assert.equal(smallRi.name, 'No setup at price');
+  const smallRiEdge = runSetup(6000.4, { ri: 1 }, {});
+  assert.equal(smallRiEdge.name, 'MHP Bounce · Long');
+
+  const noPull = evaluateSymbolSetup({ root: 'ES', price: 6000, levels: null, rs: { mres: 1 }, dd: 0.7 });
+  assert.equal(noPull.needsPull, true);
+  assert.equal(noPull.name, 'Pull levels needed');
+  assert.equal(compactSetupBadge(noPull), 'PULL LEVELS NEEDED');
+  const noPrice = evaluateSymbolSetup({ root: 'ES', price: null, levels: makeLevels(), rs: { mres: 1 }, dd: 0.7 });
+  assert.equal(noPrice.name, 'No setup at price');
+  assert.equal(compactSetupBadge(noPrice), 'STAND ASIDE');
+
+  const event = runSetup(6005, {}, { eventDay: true });
+  assert.equal(event.name, 'MHP Bounce · Long');
+  assert.equal(event.size, 'Small');
+  assert.match(event.note, /Event day/);
+  assert.equal(compactSetupBadge(event, true), 'EVENT · STAND ASIDE');
+});
+
+test('setup board evaluates ES and NQ separately and selects the compact badge', () => {
+  const entries = [
+    makeEntry('ES', { mhp: 6000, hp: 5800, ddU: 6200, ddL: 5600 }),
+    makeEntry('NQ', { mhp: 28300, hp: 28200, ddU: 28600, ddL: 28000 }),
+  ];
+  const liveSeries = {
+    SP: [{ t: 1, HG: 5, MHP: 1, HP: 1 }],
+    NQ: [{ t: 1, HG: 4, MHP: 2, HP: 1 }],
+    RU: [],
+  };
+  const lastArb = { SP: 0.01, NQ: 0.001 };
+  const lastDD = { SP: 0.7 };
+  const velaData = {
+    symbols: {
+      ES: { price: 6005, lastBar: { h: 6010, l: 6000 } },
+      NQ: { price: 28305, lastBar: { h: 28310, l: 28300 } },
+    },
+  };
+  const board = evaluateSetupBoard({ cacheEntries: entries, liveSeries, lastArb, lastDD, velaData });
+  assert.equal(board.hasPull, true);
+  assert.equal(board.es.name, 'MHP Bounce · Long');
+  assert.equal(board.nq.name, 'MHP Bounce · Long');
+  assert.equal(board.badge, 'MHP BOUNCE · LONG · BIG');
+  assert.equal(board.matrix.rows[0].price, 6005);
+  assert.equal(board.matrix.rows[1].price, 28305);
+
+  const oneSide = evaluateSetupBoard({
+    cacheEntries: entries,
+    liveSeries,
+    lastArb,
+    lastDD,
+    velaData: {
+      symbols: {
+        ES: { price: 6015.1, lastBar: { h: 6020, l: 6010 } },
+        NQ: { price: 28305, lastBar: { h: 28310, l: 28300 } },
+      },
+    },
+  });
+  assert.equal(oneSide.es.name, 'No setup at price');
+  assert.equal(oneSide.nq.name, 'MHP Bounce · Long');
+  assert.equal(oneSide.badge, 'MHP BOUNCE · LONG · BIG');
+
+  const noPull = evaluateSetupBoard({ cacheEntries: [], liveSeries, lastArb, lastDD, velaData });
+  assert.equal(noPull.hasPull, false);
+  assert.equal(noPull.badge, 'PULL LEVELS NEEDED');
+  assert.equal(noPull.es.name, 'Pull levels needed');
+  assert.match(noPull.banner.verdict, /Long bias/);
+  assert.equal(noPull.banner.note, 'Pull levels needed');
+  assert.equal(noPull.matrix.rows[0].price, 6005);
+
+  const event = evaluateSetupBoard({ cacheEntries: entries, liveSeries, lastArb, lastDD, velaData, eventDay: true });
+  assert.equal(event.badge, 'EVENT · STAND ASIDE');
+  assert.equal(event.banner.verdict, 'Event day · stand aside or tiny size');
 });
 
 test('relay helpers normalize the URL, quote labels, ages and stale state', () => {

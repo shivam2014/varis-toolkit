@@ -325,7 +325,7 @@ test('CORS and OPTIONS use RELAY_ALLOW_ORIGIN and allow authorization/content-ty
   }));
   assert.equal(opts.status, 204);
   assert.equal(opts.headers.get('access-control-allow-origin'), '*');
-  assert.equal(opts.headers.get('access-control-allow-methods'), 'GET, OPTIONS');
+  assert.equal(opts.headers.get('access-control-allow-methods'), 'GET, POST, OPTIONS');
   assert.match(opts.headers.get('access-control-allow-headers'), /authorization/);
   assert.match(opts.headers.get('access-control-allow-headers'), /content-type/);
 
@@ -392,6 +392,151 @@ test('errors never include the relay key, session cookie, or data token', async 
   assert.equal(text3.includes('cookie-rejected-do-not-leak'), false);
   assert.equal(text3.includes(relayKey), false);
   assert.match(text3, /re-seed VELA_SESSION_COOKIE/);
+});
+
+function base64urlJson(value) {
+  return Buffer.from(JSON.stringify(value)).toString('base64url');
+}
+
+function makeJwt(payload) {
+  return `${base64urlJson({ alg: 'HS256', typ: 'JWT' })}.${base64urlJson(payload)}.test-signature`;
+}
+
+function pairRequest(body, rawBody) {
+  return new Request('https://relay.example/pair', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: 'Bearer irrelevant' },
+    body: rawBody !== undefined ? rawBody : JSON.stringify(body),
+  });
+}
+
+test('POST /pair returns the relay key only for a verified owner Rocket login', async () => {
+  // 02:00 UTC on Dec 25 is still Dec 24 in New York: the Rocket date check must use ET.
+  const now = fixedNow(Date.UTC(2026, 11, 25, 2, 0, 0));
+  const token = makeJwt({ email: 'owner@example.com', exp: Math.floor(now.t / 1000) + 3600 });
+  const { fetch, calls } = makeFetch(() => jsonResponse([]));
+  const relay = relayFor({
+    RELAY_KEY: 'pair-key-fake',
+    OWNER_EMAIL: 'owner@example.com, Second@Example.com',
+  }, fetch, now);
+
+  const res = await relay.fetch(pairRequest({ token }));
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), {
+    ok: true,
+    relayKey: 'pair-key-fake',
+    owner: 'owner@example.com',
+  });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].method, 'GET');
+  assert.equal(calls[0].headers.Authorization, `Bearer ${token}`);
+  assert.equal(calls[0].url, 'https://api.rocketscooter.com/platform/api/v1/ddbands/2026-12-24?tickerList=NQ');
+
+  const alias = await relay.fetch(pairRequest({ rocketToken: token }));
+  assert.equal(alias.status, 200);
+  assert.equal((await alias.json()).relayKey, 'pair-key-fake');
+  assert.equal(calls.length, 2);
+
+  const upper = makeJwt({ email: 'SECOND@example.com', exp: Math.floor(now.t / 1000) + 3600 });
+  const upperRes = await relay.fetch(pairRequest({ token: upper }));
+  assert.equal(upperRes.status, 200);
+  assert.equal((await upperRes.json()).owner, 'SECOND@example.com');
+});
+
+test('POST /pair rejects non-owner, expired, malformed, and missing tokens without leaking them', async () => {
+  const now = fixedNow(Date.UTC(2026, 11, 25, 14, 0, 0));
+  const { fetch, calls } = makeFetch(() => {
+    throw new Error('Rocket must not be called for rejected tokens');
+  });
+  const relay = relayFor({ RELAY_KEY: 'pair-key-fake', OWNER_EMAIL: 'owner@example.com' }, fetch, now);
+
+  const nonOwner = makeJwt({ email: 'other@example.com', exp: Math.floor(now.t / 1000) + 3600 });
+  const expired = makeJwt({ email: 'owner@example.com', exp: Math.floor(now.t / 1000) - 1 });
+  for (const token of [nonOwner, expired, 'not-a-jwt', 'a.b', 'a.%%%.c', '']) {
+    const res = await relay.fetch(pairRequest({ token }));
+    assert.equal(res.status, 401);
+    const text = await res.text();
+    assert.match(text, /Rocket login is not authorized for this relay/);
+    if (token) assert.equal(text.includes(token), false);
+  }
+  assert.equal(calls.length, 0);
+
+  const missing = await relay.fetch(pairRequest({}));
+  assert.equal(missing.status, 401);
+  assert.match(await missing.text(), /not authorized/);
+
+  const badJson = await relay.fetch(pairRequest(null, '{bad json'));
+  assert.equal(badJson.status, 400);
+  assert.deepEqual(await badJson.json(), { ok: false, error: 'Invalid request body' });
+  assert.equal(calls.length, 0);
+});
+
+test('POST /pair maps Rocket auth, server, and network failures safely', async () => {
+  const now = fixedNow(Date.UTC(2026, 11, 25, 14, 0, 0));
+  const token = makeJwt({ email: 'owner@example.com', exp: Math.floor(now.t / 1000) + 3600 });
+
+  const fetch401 = makeFetch(() => jsonResponse({ error: 'bad' }, 401)).fetch;
+  const relay401 = relayFor({ RELAY_KEY: 'pair-key-fake', OWNER_EMAIL: 'owner@example.com' }, fetch401, now);
+  const res401 = await relay401.fetch(pairRequest({ token }));
+  assert.equal(res401.status, 401);
+  const text401 = await res401.text();
+  assert.match(text401, /Rocket login is not authorized for this relay/);
+  assert.equal(text401.includes(token), false);
+
+  const fetch500 = makeFetch(() => jsonResponse({ error: `upstream ${token}` }, 500)).fetch;
+  const relay500 = relayFor({ RELAY_KEY: 'pair-key-fake', OWNER_EMAIL: 'owner@example.com' }, fetch500, now);
+  const res500 = await relay500.fetch(pairRequest({ token }));
+  assert.equal(res500.status, 502);
+  const text500 = await res500.text();
+  assert.match(text500, /Rocket login could not be verified/);
+  assert.equal(text500.includes(token), false);
+
+  const fetchThrow = makeFetch(() => {
+    throw new Error(`network failed for ${token}`);
+  }).fetch;
+  const relayThrow = relayFor({ RELAY_KEY: 'pair-key-fake', OWNER_EMAIL: 'owner@example.com' }, fetchThrow, now);
+  const resThrow = await relayThrow.fetch(pairRequest({ token }));
+  assert.equal(resThrow.status, 502);
+  const textThrow = await resThrow.text();
+  assert.match(textThrow, /Rocket login could not be verified/);
+  assert.equal(textThrow.includes(token), false);
+});
+
+test('POST /pair returns 503 when pairing config is missing and OPTIONS exposes POST CORS', async () => {
+  const now = fixedNow(Date.UTC(2026, 11, 25, 14, 0, 0));
+  const token = makeJwt({ email: 'owner@example.com', exp: Math.floor(now.t / 1000) + 3600 });
+  const { fetch, calls } = makeFetch(() => {
+    throw new Error('upstream must not be called');
+  });
+
+  const noOwner = relayFor({ RELAY_KEY: 'pair-key-fake' }, fetch, now);
+  assert.equal((await noOwner.fetch(pairRequest({ token }))).status, 503);
+  const noKey = relayFor({ OWNER_EMAIL: 'owner@example.com' }, fetch, now);
+  assert.equal((await noKey.fetch(pairRequest({ token }))).status, 503);
+  assert.equal(calls.length, 0);
+
+  const relay = relayFor({
+    RELAY_KEY: 'pair-key-fake',
+    OWNER_EMAIL: 'owner@example.com',
+    RELAY_ALLOW_ORIGIN: 'https://shivam2014.github.io',
+  }, fetch, now);
+  const opts = await relay.fetch(new Request('https://relay.example/pair', {
+    method: 'OPTIONS',
+    headers: {
+      Origin: 'https://shivam2014.github.io',
+      'Access-Control-Request-Method': 'POST',
+      'Access-Control-Request-Headers': 'content-type',
+    },
+  }));
+  assert.equal(opts.status, 204);
+  assert.equal(opts.headers.get('access-control-allow-origin'), 'https://shivam2014.github.io');
+  assert.match(opts.headers.get('access-control-allow-methods'), /POST/);
+  assert.match(opts.headers.get('access-control-allow-headers'), /content-type/);
+
+  const getPair = await relay.fetch(request('/pair'));
+  assert.equal(getPair.status, 405);
+  assert.match(getPair.headers.get('allow'), /POST/);
+  assert.equal(calls.length, 0);
 });
 
 test('VELA_DATA_TOKEN fallback works for development and respects optional expiry', async () => {

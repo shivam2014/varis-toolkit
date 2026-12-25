@@ -7,3 +7,4 @@ workers_dev = true
 RELAY_ALLOW_ORIGIN = "https://shivam2014.github.io"
 VELA_SYMBOLS = "ES,NQ,MES,MNQ"
 VELA_DATA_BASE = "https://eu-west-3.01.data.prod.api.luxalgo.com"
+OWNER_EMAIL = "shivam94@outlook.com"

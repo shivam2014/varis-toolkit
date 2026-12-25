@@ -10,7 +10,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <title>VARIS Pull</title>
   <link rel="manifest" href="./manifest.webmanifest">
-  <link rel="stylesheet" href="./style.css?v=9">
+  <link rel="stylesheet" href="./style.css?v=10">
 </head>
 <body>
   <header class="top">
@@ -86,17 +86,82 @@
         </div>
       </div>
       <div class="live-vals">
-        <span class="dd" id="lvDD">DD —</span>
-        <span class="hg" id="lvHG">Res —</span>
-        <span class="arb" id="lvARB">Arb —</span>
-        <span class="mhp" id="lvMHP">MHP —</span>
-        <span class="hp" id="lvHP">HP —</span>
+        <span class="dd" id="lvDD" title="DD ratio (shared SP)">DD —</span>
+        <span class="hg" id="lvHG" title="Res: white resilience line">Res —</span>
+        <span class="arb" id="lvARB" title="ARB: live arb value in points">Arb —</span>
+        <span class="mhp" id="lvMHP" title="MRes: orange medium-term resistance at MHP">MRes —</span>
+        <span class="hp" id="lvHP" title="WRes: blue weekly resistance at HP">WRes —</span>
       </div>
       <div class="vela-live" id="velaLive" data-state="disconnected" aria-live="polite">
         <span class="vela-status" id="velaStatus">disconnected</span>
         <span class="vela-quote" id="velaES">ES —</span>
         <span class="vela-quote" id="velaNQ">NQ —</span>
         <span class="vela-age" id="velaAge">set relay URL and key</span>
+      </div>
+      <div class="setup-badge" id="setupBadge" data-tone="none" aria-live="polite">STAND ASIDE</div>
+      <div class="setup-banner" id="setupBanner" data-tone="none">
+        <div class="setup-verdict" id="setupVerdict">No data / pull levels needed</div>
+        <div class="setup-banner-meta">
+          <span class="setup-size" id="setupSize">Sit out</span>
+          <button id="eventsToggle" class="ghost setup-events" type="button" aria-pressed="false">Events 50/50</button>
+        </div>
+        <div class="setup-banner-note" id="setupNote"></div>
+      </div>
+      <div class="setup-matrix-wrap" id="setupMatrixWrap">
+        <div class="setup-matrix-head">
+          <span>Confluence</span>
+          <span class="setup-dd" id="setupDD">DD ratio (shared SP): —</span>
+        </div>
+        <table class="setup-matrix" id="setupMatrix">
+          <thead>
+            <tr><th scope="col">Index</th><th scope="col">Res</th><th scope="col">MRes</th><th scope="col">WRes</th><th scope="col">ARB</th><th scope="col">Vela</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th scope="row">SP (ES)</th>
+              <td id="mSPres">—</td>
+              <td id="mSPmres">—</td>
+              <td id="mSPwres">—</td>
+              <td id="mSParb">—</td>
+              <td id="mSPprice">—</td>
+            </tr>
+            <tr>
+              <th scope="row">NQ</th>
+              <td id="mNQres">—</td>
+              <td id="mNQmres">—</td>
+              <td id="mNQwres">—</td>
+              <td id="mNQarb">—</td>
+              <td id="mNQprice">—</td>
+            </tr>
+          </tbody>
+        </table>
+        <div class="sub setup-monthly">Monthly Maps: check chart</div>
+      </div>
+      <div class="setup-cards" id="setupCards">
+        <div class="setup-card" id="setupCardES" data-root="ES" data-tone="none">
+          <div class="setup-card-head">
+            <span class="setup-root">ES</span>
+            <span class="setup-pill" data-f="size">Sit out</span>
+          </div>
+          <div class="setup-name" data-f="name">Pull levels needed</div>
+          <div class="setup-odds" data-f="odds"></div>
+          <div class="setup-meta" data-f="meta"></div>
+          <div class="setup-level" data-f="level"></div>
+          <div class="setup-stop" data-f="stop"></div>
+          <div class="setup-note" data-f="note"></div>
+        </div>
+        <div class="setup-card" id="setupCardNQ" data-root="NQ" data-tone="none">
+          <div class="setup-card-head">
+            <span class="setup-root">NQ</span>
+            <span class="setup-pill" data-f="size">Sit out</span>
+          </div>
+          <div class="setup-name" data-f="name">Pull levels needed</div>
+          <div class="setup-odds" data-f="odds"></div>
+          <div class="setup-meta" data-f="meta"></div>
+          <div class="setup-level" data-f="level"></div>
+          <div class="setup-stop" data-f="stop"></div>
+          <div class="setup-note" data-f="note"></div>
+        </div>
       </div>
       <div class="sub" id="liveSub">Live during RTH. One point per minute. Drag to pan, wheel or buttons to zoom, Fit to reset. Records only while this page is open.</div>
       <canvas id="liveCanvas" height="264"></canvas>
@@ -123,6 +188,6 @@
     <p class="foot">Pulls live from Rocket Scooter. No server, no other device. HP/MHP and liquidity zones publish from 09:30 ET on weekdays. RS Live streams during RTH while this page is open.</p>
   </main>
 
-  <script type="module" src="./app.js?v=9"></script>
+  <script type="module" src="./app.js?v=10"></script>
 </body>
 </html>
